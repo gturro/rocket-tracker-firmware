@@ -1,0 +1,6 @@
+.pio/
+.vscode/*.json
+scripts/
+secrets/
+release/
+.DS_Store
