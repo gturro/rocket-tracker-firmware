@@ -13,7 +13,9 @@ bool queueAccepted = true;
 bool resultAvailable = false;
 ApiClient::Result result{};
 int attempts = 0;
+int configAttempts = 0;
 std::string queuedId;
+std::string responseBody;
 std::vector<std::string> logs;
 
 void sink(Logger::Level, const char*, const char* message) {
@@ -30,13 +32,19 @@ bool logged(const char* text) {
 
 bool ApiClient::consumeResult(Operation operation, ResultHandler handler, void* context) {
     if (!resultAvailable || result.operation != operation) return false;
-    handler(context, result, "");
+    handler(context, result, responseBody.c_str());
     resultAvailable = false;
     busy = false;
     return true;
 }
 
 bool ApiClient::isBusy() const { return busy; }
+
+bool ApiClient::requestDeviceConfig() {
+    ++configAttempts;
+    busy = true;
+    return true;
+}
 
 bool ApiClient::postHeartbeat(const char* deviceId) {
     ++attempts;
@@ -100,6 +108,17 @@ int main() {
     assert(attempts == 5);
     heartbeat.update(api, 630002, true);
     assert(attempts == 6);
+
+    result = {ApiClient::Operation::Heartbeat, 200, false, false, 15};
+    responseBody = "{\"config\":true}";
+    resultAvailable = true;
+    heartbeat.update(api, 630003, true);
+    assert(configAttempts == 1 && busy && logged("Fetching device config"));
+    result = {ApiClient::Operation::DeviceConfig, 200, false, false, 0};
+    resultAvailable = true;
+    assert(api.consumeResult(ApiClient::Operation::DeviceConfig,
+                             [](void*, const ApiClient::Result&, const char*) {},
+                             nullptr));
 
     busy = false;
     Heartbeat unconfigured(logger, "CHANGE_ME");

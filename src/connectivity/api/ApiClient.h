@@ -15,7 +15,8 @@ public:
     enum class Operation : uint8_t {
         NextLaunch,
         RocketConfigurations,
-        Heartbeat
+        Heartbeat,
+        DeviceConfig
     };
 
     struct Result {
@@ -37,6 +38,7 @@ public:
                uint32_t timeoutMs = 3000);
     bool requestNextLaunch();
     bool requestRocketConfigurations();
+    bool requestDeviceConfig();
     bool postHeartbeat(const char* deviceId);
     using ResultHandler = void (*)(void* context, const Result& result, const char* body);
     // The handler must not retain body or call back into this client.

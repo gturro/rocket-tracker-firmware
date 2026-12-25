@@ -22,4 +22,5 @@ private:
     bool configured_ = false;
     bool requested_ = false;
     bool retryPending_ = false;
+    bool configFetchPending_ = false;
 };

@@ -1,6 +1,7 @@
 #include "Application.h"
 
 #include <Arduino.h>
+#include <ArduinoJson.h>
 #include <WiFi.h>
 #include <Wire.h>
 #include <esp_sntp.h>
@@ -74,6 +75,8 @@ void Application::begin() {
     } else if (!displayManager_.begin()) {
         diagnostics_.recordError();
         logger_.log(Logger::Level::Error, "OLED initialization failed");
+    } else {
+        display_.setContrast(configManager_.get().brightness);
     }
 
     view_ = DisplayViewModel{
@@ -145,7 +148,13 @@ void Application::update() {
     const bool synchronized = clockSynchronized.load();
     otaUpdater_.update(nowMs, wifiConnected && synchronized);
 
-    if (apiReady_) heartbeat_.update(apiClient_, nowMs, wifiConnected);
+    if (apiReady_) {
+        heartbeat_.update(apiClient_, nowMs, wifiConnected);
+        apiClient_.consumeResult(ApiClient::Operation::DeviceConfig,
+            [](void* context, const ApiClient::Result& result, const char* body) {
+                static_cast<Application*>(context)->handleDeviceConfig(result, body);
+            }, this);
+    }
     updateServices(nowMs, wifiConnected, synchronized);
     updateCycleState(wifiConnected);
     updateView(nowMs, wifiConnected, synchronized);
@@ -282,6 +291,72 @@ void Application::updateLaunchView(std::uint32_t nowMs, bool synchronized) {
             setText(view_.eventName, event ? event->name.c_str() : "");
         }
     }
+}
+
+void Application::handleDeviceConfig(const ApiClient::Result& result, const char* body) {
+    if (result.transportError || result.responseTooLarge || result.httpStatus != 200) {
+        logger_.logf(Logger::Level::Warning, "Heartbeat",
+                     "Device config failed (HTTP %d, transport %d, too large %d)",
+                     result.httpStatus, result.transportError, result.responseTooLarge);
+        return;
+    }
+
+    JsonDocument document;
+    if (deserializeJson(document, body, result.bodyLength)) {
+        logger_.log(Logger::Level::Warning, "Heartbeat", "Device config contains invalid JSON");
+        return;
+    }
+    JsonObjectConst config = document.as<JsonObjectConst>();
+    if (config.isNull() || config.size() != 1) {
+        logger_.log(Logger::Level::Warning, "Heartbeat", "Device config action is invalid");
+        return;
+    }
+
+    JsonVariantConst brightness = config["brightness"];
+    if (!brightness.isNull()) {
+        double value = 0;
+        const bool numeric = !brightness.is<bool>() &&
+            (brightness.is<double>() || brightness.is<long long>() ||
+             brightness.is<unsigned long long>());
+        if (!numeric) {
+            logger_.log(Logger::Level::Warning, "Heartbeat",
+                        "Device config brightness is invalid");
+            return;
+        }
+        value = brightness.as<double>();
+        if (!std::isfinite(value) || value < 0 || value > 255 || std::floor(value) != value) {
+            logger_.log(Logger::Level::Warning, "Heartbeat",
+                        "Device config brightness is outside 0-255");
+            return;
+        }
+
+        DeviceConfig updated = configManager_.get();
+        updated.brightness = static_cast<std::uint8_t>(value);
+        if (!configManager_.save(updated)) {
+            diagnostics_.recordError();
+            logger_.log(Logger::Level::Error, "Heartbeat",
+                        "Could not persist device brightness");
+            return;
+        }
+        display_.setContrast(updated.brightness);
+        logger_.log(Logger::Level::Info, "Heartbeat", "Device brightness updated");
+        return;
+    }
+
+    JsonVariantConst resetNvs = config["resetNvs"];
+    if (resetNvs.is<bool>() && resetNvs.as<bool>()) {
+        if (!configManager_.eraseStorage()) {
+            diagnostics_.recordError();
+            logger_.log(Logger::Level::Error, "Heartbeat", "Could not erase NVS storage");
+            return;
+        }
+        logger_.log(Logger::Level::Warning, "Heartbeat",
+                    "NVS storage erased; restarting device");
+        ESP.restart();
+        return;
+    }
+
+    logger_.log(Logger::Level::Warning, "Heartbeat", "Device config action is invalid");
 }
 
 const char* Application::wifiStatus(bool wifiConnected) const {

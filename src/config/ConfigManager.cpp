@@ -1,6 +1,7 @@
 #include "ConfigManager.h"
 
 #include <Preferences.h>
+#include <nvs_flash.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -64,4 +65,8 @@ bool ConfigManager::save(const DeviceConfig& config) {
         config_ = config;
     }
     return saved;
+}
+
+bool ConfigManager::eraseStorage() {
+    return nvs_flash_erase() == ESP_OK;
 }

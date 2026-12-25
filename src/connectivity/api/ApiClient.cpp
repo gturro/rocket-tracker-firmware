@@ -57,6 +57,8 @@ const char* routeFor(ApiClient::Operation operation) {
             return "/api/v1/rocket-configurations";
         case ApiClient::Operation::Heartbeat:
             return "/api/v1/devices/";
+        case ApiClient::Operation::DeviceConfig:
+            return "/api/v1/devices/config";
     }
     return nullptr;
 }
@@ -162,6 +164,10 @@ bool ApiClient::requestNextLaunch() {
 
 bool ApiClient::requestRocketConfigurations() {
     return enqueue(Operation::RocketConfigurations);
+}
+
+bool ApiClient::requestDeviceConfig() {
+    return enqueue(Operation::DeviceConfig);
 }
 
 bool ApiClient::postHeartbeat(const char* deviceId) {

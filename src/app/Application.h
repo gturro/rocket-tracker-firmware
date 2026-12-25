@@ -31,6 +31,7 @@ private:
     void updateView(std::uint32_t nowMs, bool wifiConnected, bool synchronized);
     void updateDiagnosticsView(bool wifiConnected, bool synchronized);
     void updateLaunchView(std::uint32_t nowMs, bool synchronized);
+    void handleDeviceConfig(const ApiClient::Result& result, const char* body);
 
     const char* wifiStatus(bool wifiConnected) const;
     const char* mqttStatus(bool wifiConnected) const;
