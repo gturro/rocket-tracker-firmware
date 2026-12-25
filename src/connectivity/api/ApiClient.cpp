@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "config.h"
+
 namespace {
 
 constexpr size_t effectiveBodyCapacity(size_t bufferCapacity) {
@@ -52,47 +54,15 @@ private:
 const char* routeFor(ApiClient::Operation operation) {
     switch (operation) {
         case ApiClient::Operation::NextLaunch:
-            return "/api/v1/launches/next/compact";
+            return API_LAUNCH_ENDPOINT;
         case ApiClient::Operation::RocketConfigurations:
-            return "/api/v1/rocket-configurations";
+            return "rocket-configurations";
         case ApiClient::Operation::Heartbeat:
-            return "/api/v1/devices/";
+            return API_HEARTBEAT_ENDPOINT;
         case ApiClient::Operation::DeviceConfig:
-            return "/api/v1/devices/config";
+            return API_DEVICE_CONFIG_ENDPOINT;
     }
     return nullptr;
-}
-
-bool appendEncodedSegment(char* output, size_t capacity, const char* value) {
-    static constexpr char hex[] = "0123456789ABCDEF";
-    size_t used = 0;
-
-    for (const uint8_t* cursor = reinterpret_cast<const uint8_t*>(value);
-         *cursor != '\0';
-         ++cursor) {
-        const uint8_t character = *cursor;
-        const bool unreserved =
-            (character >= 'a' && character <= 'z') ||
-            (character >= 'A' && character <= 'Z') ||
-            (character >= '0' && character <= '9') ||
-            character == '-' || character == '.' ||
-            character == '_' || character == '~';
-        const size_t encodedLength = unreserved ? 1 : 3;
-        if (used + encodedLength >= capacity) {
-            return false;
-        }
-
-        if (unreserved) {
-            output[used++] = static_cast<char>(character);
-        } else {
-            output[used++] = '%';
-            output[used++] = hex[character >> 4];
-            output[used++] = hex[character & 0x0F];
-        }
-    }
-
-    output[used] = '\0';
-    return used != 0;
 }
 
 }  // namespace
@@ -255,20 +225,9 @@ void ApiClient::execute(const Request& request) {
     const char* route = routeFor(request.operation);
     bool pathReady = route != nullptr;
 
-    if (pathReady && request.operation == Operation::Heartbeat) {
-        char encodedDeviceId[sizeof(request.deviceId) * 3] = {};
-        pathReady = appendEncodedSegment(
-            encodedDeviceId, sizeof(encodedDeviceId), request.deviceId);
-        if (pathReady) {
-            const int pathLength = snprintf(path, sizeof(path), "%s%s/heartbeat",
-                                            route, encodedDeviceId);
-            pathReady = pathLength >= 0 &&
-                        pathLength < static_cast<int>(sizeof(path));
-        }
-    } else if (pathReady) {
-        const int pathLength = snprintf(path, sizeof(path), "%s", route);
-        pathReady = pathLength >= 0 &&
-                    pathLength < static_cast<int>(sizeof(path));
+    if (pathReady) {
+        const int pathLength = snprintf(path, sizeof(path), "/%s", route);
+        pathReady = pathLength >= 0 && pathLength < static_cast<int>(sizeof(path));
     }
 
     char url[kMaxBaseUrlLength + sizeof(path)] = {};

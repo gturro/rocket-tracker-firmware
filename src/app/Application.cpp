@@ -109,8 +109,15 @@ void Application::begin() {
 
 void Application::beginApi() {
     apiBeginAttempted_ = true;
-    const char* url = API_BASE_URL;
-    if (std::strncmp(url, "https://", 8) == 0) {
+    char url[192] = {};
+    const size_t baseUrlLength = std::strlen(API_BASE_URL);
+    const char* separator =
+        baseUrlLength > 0 && API_BASE_URL[baseUrlLength - 1] != '/' ? "/" : "";
+    const int urlLength =
+        std::snprintf(url, sizeof(url), "%s%s%s", API_BASE_URL, separator, API_VERSION);
+    if (urlLength < 0 || urlLength >= static_cast<int>(sizeof(url))) {
+        logger_.log(Logger::Level::Error, "Configure a shorter API_BASE_URL");
+    } else if (std::strncmp(url, "https://", 8) == 0) {
         if (CA_CERT[0] != '\0') {
             httpsClient_.setCACert(CA_CERT);
             apiReady_ = apiClient_.begin(httpsClient_, url, API_DEVICE_TOKEN);
