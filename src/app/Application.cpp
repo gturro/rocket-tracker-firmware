@@ -232,7 +232,12 @@ void Application::updateView(std::uint32_t nowMs, bool wifiConnected, bool synch
     view_.statusValidated = launchSync_.hasLaunch();
     view_.status = launchSync_.launchStatus();
     view_.secondsRemaining = 0;
-    if (!startup_.ready() || cycleBlocked_) {
+    if (wifiManager_.isProvisioning()) {
+        view_.page = DisplayPage::WifiSetup;
+        setText(view_.wifiSetupName, wifiManager_.portalName().c_str());
+        setText(view_.wifiSetupPassword, wifiManager_.portalPassword());
+        setText(view_.wifiSetupIp, wifiManager_.portalIpAddress().c_str());
+    } else if (!startup_.ready() || cycleBlocked_) {
         view_.page = DisplayPage::Diagnostics;
     } else {
         switch (launchSync_.phase(nowMs)) {
@@ -280,8 +285,10 @@ void Application::updateLaunchView(std::uint32_t nowMs, bool synchronized) {
 }
 
 const char* Application::wifiStatus(bool wifiConnected) const {
-    if (!wifiManager_.isConfigured() || WiFi.status() == WL_CONNECT_FAILED) return "ERROR";
     if (wifiConnected) return "OK";
+    if (wifiManager_.isProvisioning()) return "SETUP";
+    if (wifiManager_.getState() == WifiState::PROVISIONING ||
+        !wifiManager_.isConfigured()) return "ERROR";
     if (wifiManager_.getState() == WifiState::SCANNING || wifiManager_.getState() == WifiState::CONNECTING || WiFi.status() == WL_IDLE_STATUS || WiFi.status() == WL_NO_SSID_AVAIL) return "...";
     String status = "Wi-Fi status " + String(static_cast<int>(wifiManager_.getState()));
     logger_.log(Logger::Level::Info, status.c_str());
@@ -323,7 +330,10 @@ void Application::diagnosticMessage(char* output, std::size_t capacity,
     std::uint32_t retries = 0;
     using Failure = LaunchSync::RequestFailure;
 
-    if (!wifiManager_.isConfigured()) {
+    if (wifiManager_.isProvisioning()) {
+        service = "WIFI"; state = "setup";
+    } else if (!wifiManager_.isConfigured() ||
+               wifiManager_.getState() == WifiState::PROVISIONING) {
         service = "WIFI"; state = "config error";
     } else if (!wifiConnected) {
         switch (wifiManager_.getState()) {

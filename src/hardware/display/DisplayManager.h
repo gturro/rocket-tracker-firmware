@@ -8,6 +8,7 @@ class U8G2;
 
 enum class DisplayPage {
     Diagnostics,
+    WifiSetup,
     Schedule,
     Countdown,
     Trajectory
@@ -38,6 +39,9 @@ struct DisplayViewModel {
     DisplayPage page = DisplayPage::Schedule;
     bool initializing = false;
     DiagnosticPageText diagnosticPageText;
+    DisplayText wifiSetupName;
+    DisplayText wifiSetupPassword;
+    DisplayText wifiSetupIp;
     bool scheduleValidated = false;
     DisplayText rocketName;
     DisplayText missionName;

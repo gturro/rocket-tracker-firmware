@@ -104,6 +104,9 @@ bool changed(const DisplayViewModel& a, const DisplayViewModel& b) {
            std::memcmp(&a.diagnosticPageText.apiValue, &b.diagnosticPageText.apiValue, sizeof(a.diagnosticPageText.apiValue)) != 0 ||
            std::memcmp(&a.diagnosticPageText.clockValue, &b.diagnosticPageText.clockValue, sizeof(a.diagnosticPageText.clockValue)) != 0 ||
            std::memcmp(&a.diagnosticPageText.diagnosticValue, &b.diagnosticPageText.diagnosticValue, sizeof(a.diagnosticPageText.diagnosticValue)) != 0 ||
+           std::memcmp(&a.wifiSetupName, &b.wifiSetupName, sizeof(a.wifiSetupName)) != 0 ||
+           std::memcmp(&a.wifiSetupPassword, &b.wifiSetupPassword, sizeof(a.wifiSetupPassword)) != 0 ||
+           std::memcmp(&a.wifiSetupIp, &b.wifiSetupIp, sizeof(a.wifiSetupIp)) != 0 ||
            a.scheduleValidated != b.scheduleValidated ||
            a.clockSynchronized != b.clockSynchronized || a.timezoneReady != b.timezoneReady ||
            a.netUnixSeconds != b.netUnixSeconds || a.statusValidated != b.statusValidated ||
@@ -140,6 +143,21 @@ void drawDiagnostics(U8G2& display, const DisplayViewModel& view) {
     display.setFont(u8g2_font_4x6_tr);
     textAt(display, 2, 56, view.diagnosticPageText.diagnosticValue, width);
     display.setFont(u8g2_font_profont10_tr);
+}
+
+void drawWifiSetup(U8G2& display, const DisplayViewModel& view) {
+    const int width = display.getDisplayWidth();
+    display.setFont(u8g2_font_profont10_tr);
+    centered(display, 0, "WIFI SETUP");
+    display.setCursor(0, 12);
+    display.print("Connect to:");
+    textAt(display, 0, 22, view.wifiSetupName, width);
+    display.setCursor(0, 32);
+    display.print("Password:");
+    textAt(display, 60, 32, view.wifiSetupPassword, width - 60);
+    display.setCursor(0, 44);
+    display.print("Open in browser:");
+    textAt(display, 0, 54, view.wifiSetupIp, width);
 }
 
 void drawSchedule(U8G2& display, const DisplayViewModel& view) {
@@ -210,6 +228,8 @@ void drawTrajectory(U8G2& display, const DisplayViewModel& view) {
 void drawPage(U8G2& display, const DisplayViewModel& view) {
     if (view.page == DisplayPage::Diagnostics) {
         drawDiagnostics(display, view);
+    } else if (view.page == DisplayPage::WifiSetup) {
+        drawWifiSetup(display, view);
     } else if (!view.scheduleValidated) {
         centered(display, 24, "SCHEDULE UNAVAILABLE");
     } else if (view.page == DisplayPage::Schedule) {

@@ -1,148 +1,269 @@
 #include "connectivity/wifi/WifiManager.h"
+#include "hardware/display/DisplayManager.h"
 #include "utils/Logger.h"
+#include <Preferences.h>
+#include <U8g2lib.h>
 #include <WiFi.h>
-#include <config.h>
 
 #include <cassert>
 #include <cstring>
 #include <string>
+#include <vector>
 
 FakeWiFi WiFi;
-char ssid1[] = "private-network-1";
-char password1[] = "private-password-1";
-char ssid2[] = "private-network-2";
-char password2[] = "private-password-2";
-char ssid3[] = "private-network-3";
-char password3[] = "private-password-3";
 std::uint32_t nowMs = 0;
 std::uint32_t millis() { return nowMs; }
 
 namespace {
 std::string logs;
-void sink(Logger::Level, const char* tag, const char* message) {
-    assert(std::string(tag) == "Application");
+void sink(Logger::Level, const char*, const char* message) {
     const std::string line(message);
     assert(line.find("private-network") == std::string::npos);
     assert(line.find("private-password") == std::string::npos);
     logs += line + '\n';
 }
-
-void completeScan(WifiManager& wifi) {
+void reset() {
+    WiFi = FakeWiFi{};
+    Preferences::failBegin = false;
+    Preferences::failWrite = false;
+    DNSServer::startResult = true;
+    nowMs = 0;
+}
+void finishScan(WifiManager& wifi) {
     WiFi.scanResult = static_cast<int16_t>(WiFi.networks.size());
     wifi.update();
+}
+void submit(const char* ssid, const char* password) {
+    WebServer::instance->request("/save", HTTP_POST, {{"ssid", ssid}, {"password", password}});
 }
 }
 
 int main() {
     Logger logger(sink);
-    WifiManager wifi(logger);
-    wifi.begin();
-    assert(wifi.isConfigured());
-    assert(WiFi.scans == 1 && WiFi.attempts == 0);
-    wifi.update();
-    assert(WiFi.attempts == 0);
+    Preferences::record.clear();
+    reset();
+    {
+        WifiManager wifi(logger);
+        wifi.begin();
+        assert(!wifi.isConfigured() && wifi.isProvisioning());
+        assert(wifi.portalName() == "ESP32-Setup-445566");
+        assert(wifi.portalIpAddress() == "192.168.4.1");
+        assert(WiFi.attempts == 0 && WiFi.scans == 1);
+        WebServer::instance->request("/networks", HTTP_GET);
+        assert(WebServer::instance->status == 202);
+        WiFi.networks = {{"A\"><script>&'", -40}};
+        finishScan(wifi);
+        WebServer::instance->request("/networks", HTTP_GET);
+        assert(WebServer::instance->status == 200);
+        WebServer::instance->request("/", HTTP_GET);
+        assert(WebServer::instance->response.find("A&quot;&gt;&lt;script&gt;&amp;&#39;") != std::string::npos);
+        assert(WebServer::instance->response.find("A\"><script>") == std::string::npos);
+        submit("", "private-password");
+        assert(WebServer::instance->status == 400 && WiFi.attempts == 0);
+        submit("private-network", "short");
+        assert(WebServer::instance->status == 400);
+        const std::string badKey(64, 'z');
+        submit("private-network", badKey.c_str());
+        assert(WebServer::instance->status == 400);
+        WebServer::instance->request("/generate_204", HTTP_GET);
+        assert(WebServer::instance->status == 302);
+        submit("private-network", "");
+        assert(WebServer::instance->status == 200);
+        assert(Preferences::record.empty());
+        wifi.update();
+        assert(WiFi.attempts == 1 && WiFi.attemptedPassword.empty());
+        WebServer::instance->request("/status", HTTP_GET);
+        assert(WebServer::instance->response.find("Connecting") != std::string::npos);
+        WiFi.currentStatus = WL_CONNECTED;
+        wifi.update();
+        assert(wifi.isConnected() && wifi.isConfigured() && wifi.isProvisioning());
+        assert(!Preferences::record.empty());
+        WebServer::instance->request("/status", HTTP_GET);
+        assert(WebServer::instance->response.find("Connected and saved") != std::string::npos);
+        nowMs = 2999;
+        wifi.update();
+        assert(wifi.isProvisioning());
+        ++nowMs;
+        wifi.update();
+        assert(!wifi.isProvisioning() && wifi.isConnected());
+    }
 
-    std::strcpy(password3, "CHANGE_ME");
-    WiFi.networks = {{"unconfigured", -10}, {ssid1, -70}, {ssid2, -40}, {ssid3, -20}};
-    completeScan(wifi);
-    assert(WiFi.attempts == 1 && WiFi.attemptedSsid == ssid2);
-    assert(WiFi.attemptedPassword == password2);
-    assert(WiFi.scanDeletes == 1);
-    std::strcpy(password3, "private-password-3");
+    const std::vector<std::uint8_t> saved = Preferences::record;
+    reset();
+    {
+        WifiManager wifi(logger);
+        wifi.begin();
+        assert(wifi.isConfigured() && !wifi.isProvisioning());
+        assert(WiFi.attemptedSsid == "private-network" && WiFi.attemptedPassword.empty());
+        nowMs = 14999;
+        wifi.update();
+        assert(!wifi.isProvisioning());
+        ++nowMs;
+        wifi.update();
+        assert(wifi.isProvisioning() && WiFi.attempts == 1);
+        finishScan(wifi);
+        submit("new-network", "private-password");
+        wifi.update();
+        assert(WiFi.attempts == 2);
+        nowMs += 15000;
+        wifi.update();
+        assert(Preferences::record == saved && wifi.isProvisioning());
+        WebServer::instance->request("/status", HTTP_GET);
+        assert(WebServer::instance->response.find("Connection failed") != std::string::npos);
+        nowMs += 59999;
+        wifi.update();
+        assert(WiFi.attempts == 2);
+        ++nowMs;
+        wifi.update();
+        assert(WiFi.attempts == 3 && WiFi.attemptedSsid == "private-network");
+        WiFi.currentStatus = WL_CONNECTED;
+        wifi.update();
+        assert(wifi.isConnected() && !wifi.isProvisioning());
+        WiFi.currentStatus = WL_DISCONNECTED;
+        wifi.update();
+        assert(WiFi.attempts == 4 && !wifi.isProvisioning());
+        nowMs += 15000;
+        wifi.update();
+        assert(wifi.isProvisioning());
+        finishScan(wifi);
+        Preferences::failWrite = true;
+        submit("new-network", "private-password");
+        wifi.update();
+        WiFi.currentStatus = WL_CONNECTED;
+        wifi.update();
+        assert(Preferences::record == saved && wifi.isProvisioning() && !wifi.isConnected());
+        WebServer::instance->request("/status", HTTP_GET);
+        assert(WebServer::instance->response.find("Could not save") != std::string::npos);
+        WebServer::instance->request("/", HTTP_GET);
+        assert(WebServer::instance->response.find("storage is unavailable") != std::string::npos);
+    }
 
-    WiFi.currentStatus = WL_CONNECTED;
-    WiFi.connectedSsid = ssid2;
-    wifi.update();
-    assert(wifi.isConnected());
-    nowMs = 3599999;
-    wifi.update();
-    assert(WiFi.scans == 1);
-    nowMs = 3600000;
-    wifi.update();
-    assert(WiFi.scans == 2 && wifi.isConnected());
+    reset();
+    {
+        nowMs = UINT32_MAX - 10000;
+        WifiManager wifi(logger);
+        wifi.begin();
+        nowMs += 14999;
+        wifi.update();
+        assert(!wifi.isProvisioning());
+        ++nowMs;
+        wifi.update();
+        assert(wifi.isProvisioning());
+    }
 
-    WiFi.networks = {{ssid1, -40}, {ssid2, -40}, {ssid3, -80}};
-    completeScan(wifi);
-    assert(WiFi.attempts == 1 && WiFi.disconnects == 0);
-    nowMs += 3600000;
-    wifi.update();
-    WiFi.networks = {{ssid1, -30}, {ssid2, -60}, {ssid3, -50}};
-    completeScan(wifi);
-    assert(WiFi.disconnects == 1 && WiFi.attempts == 2);
-    assert(WiFi.attemptedSsid == ssid1 && WiFi.attemptedPassword == password1);
-    assert(wifi.getState() == WifiState::CONNECTING);
+    reset();
+    {
+        Preferences::record.clear();
+        WifiManager wifi(logger);
+        wifi.begin();
+        submit("private-network", "private-password");
+        wifi.update();
+        assert(WiFi.attempts == 0);
+        finishScan(wifi);
+        assert(WiFi.attempts == 1 && WiFi.attemptedSsid == "private-network");
+    }
 
-    WiFi.currentStatus = WL_CONNECT_FAILED;
-    nowMs += 15000;
-    wifi.update();
-    assert(logs.find("connection failed") != std::string::npos);
-    assert(WiFi.disconnects == 2);
-    nowMs += 4999;
-    wifi.update();
-    assert(WiFi.scans == 3);
-    ++nowMs;
-    wifi.update();
-    assert(WiFi.scans == 4);
-    WiFi.networks.clear();
-    completeScan(wifi);
-    assert(logs.find("no configured networks found") != std::string::npos);
-    nowMs += 5000;
-    wifi.update();
-    assert(WiFi.scans == 5);
-    WiFi.scanResult = WIFI_SCAN_FAILED;
-    wifi.update();
-    assert(logs.find("network scan failed") != std::string::npos);
-    nowMs += 5000;
-    wifi.update();
-    WiFi.networks = {{ssid3, -45}};
-    completeScan(wifi);
-    assert(WiFi.attempts == 3 && WiFi.attemptedSsid == ssid3);
+    reset();
+    {
+        Preferences::record.clear();
+        WifiManager wifi(logger);
+        wifi.begin();
+        WiFi.scanResult = WIFI_SCAN_FAILED;
+        wifi.update();
+        WebServer::instance->request("/", HTTP_GET);
+        assert(WebServer::instance->response.find("Scan failed") != std::string::npos);
+        submit("private-network", "private-password");
+        wifi.update();
+        WiFi.currentStatus = WL_CONNECTED;
+        wifi.update();
+        assert(wifi.isConfigured() && wifi.isConnected());
+    }
 
-    WiFi.currentStatus = WL_CONNECTED;
-    WiFi.connectedSsid = ssid3;
-    wifi.update();
-    nowMs += 3600000;
-    wifi.update();
-    WiFi.scanResult = WIFI_SCAN_FAILED;
-    wifi.update();
-    assert(wifi.isConnected());
-    nowMs += 4999;
-    wifi.update();
-    assert(WiFi.scans == 7);
-    ++nowMs;
-    wifi.update();
-    assert(WiFi.scans == 8);
-    WiFi.networks.clear();
-    completeScan(wifi);
-    assert(wifi.isConnected() && WiFi.disconnects == 2);
+    reset();
+    {
+        WifiManager wifi(logger);
+        wifi.begin();
+        assert(WiFi.attemptedSsid == "private-network");
+        assert(WiFi.attemptedPassword == "private-password");
+    }
 
-    WiFi.currentStatus = WL_DISCONNECTED;
-    wifi.update();
-    assert(wifi.getState() == WifiState::DISCONNECTED);
-    nowMs += 5000;
-    wifi.update();
-    assert(WiFi.scans == 9);
+    reset();
+    {
+        Preferences::record = saved;
+        WifiManager wifi(logger);
+        wifi.begin();
+        nowMs = 15000;
+        wifi.update();
+        finishScan(wifi);
+        nowMs = 60000;
+        wifi.update();
+        assert(WiFi.attempts == 2 && WiFi.attemptedSsid == "private-network");
+        submit("new-network", "private-password");
+        wifi.update();
+        assert(WiFi.attempts == 3 && WiFi.attemptedSsid == "new-network");
+    }
 
-    std::strcpy(ssid1, "CHANGE_ME");
-    std::strcpy(ssid2, "CHANGE_ME");
-    std::strcpy(ssid3, "CHANGE_ME");
-    WifiManager unconfigured(logger);
-    unconfigured.begin();
-    assert(!unconfigured.isConfigured());
-    assert(WiFi.scans == 9);
-    assert(logs.find("credentials not configured") != std::string::npos);
+    reset();
+    {
+        Preferences::record[0] ^= 0xff;
+        WifiManager wifi(logger);
+        wifi.begin();
+        assert(!wifi.isConfigured() && wifi.isProvisioning());
+        assert(logs.find("saved credentials invalid") != std::string::npos);
+    }
 
-    std::strcpy(ssid1, "private-network-1");
-    WiFi = FakeWiFi{};
-    WiFi.scanStartResult = WIFI_SCAN_FAILED;
-    nowMs = UINT32_MAX - 1000;
-    WifiManager retryAcrossWrap(logger);
-    retryAcrossWrap.begin();
-    assert(WiFi.scans == 1 && WiFi.scanDeletes == 1);
-    nowMs += 4999;
-    retryAcrossWrap.update();
-    assert(WiFi.scans == 1);
-    ++nowMs;
-    retryAcrossWrap.update();
-    assert(WiFi.scans == 2 && WiFi.scanDeletes == 2);
+    reset();
+    {
+        Preferences::record.clear();
+        DNSServer::startResult = false;
+        WifiManager wifi(logger);
+        wifi.begin();
+        assert(!wifi.isProvisioning() && !WiFi.apStarted);
+        DNSServer::startResult = true;
+        nowMs = 5000;
+        wifi.update();
+        assert(wifi.isProvisioning());
+    }
+
+    reset();
+    {
+        Preferences::record.clear();
+        WiFi.apResult = false;
+        WifiManager wifi(logger);
+        wifi.begin();
+        assert(!wifi.isProvisioning() && wifi.getState() == WifiState::PROVISIONING);
+        nowMs = 5000;
+        WiFi.apResult = true;
+        wifi.update();
+        assert(wifi.isProvisioning());
+    }
+
+    reset();
+    {
+        Preferences::failBegin = true;
+        WifiManager wifi(logger);
+        wifi.begin();
+        assert(wifi.isProvisioning() && !wifi.isConfigured());
+        assert(logs.find("credential storage unavailable") != std::string::npos);
+        WebServer::instance->request("/", HTTP_GET);
+        assert(WebServer::instance->response.find("storage is unavailable") != std::string::npos);
+    }
+
+    {
+        U8G2 driver;
+        DisplayManager display(driver, 250);
+        assert(display.begin());
+        DisplayViewModel view;
+        view.page = DisplayPage::WifiSetup;
+        std::strcpy(view.wifiSetupName.value, "ESP32-Setup-445566");
+        std::strcpy(view.wifiSetupPassword.value, "setup1234");
+        std::strcpy(view.wifiSetupIp.value, "192.168.4.1");
+        assert(display.update(view, 1000) == DisplayUpdateResult::Rendered);
+        assert(driver.text.find("ESP32-Setup-445566") != std::string::npos);
+        assert(driver.text.find("setup1234") != std::string::npos);
+        assert(driver.text.find("192.168.4.1") != std::string::npos);
+        std::strcpy(view.wifiSetupIp.value, "192.168.4.2");
+        assert(display.update(view, 1001) == DisplayUpdateResult::Rendered);
+        assert(driver.text.find("192.168.4.2") != std::string::npos);
+    }
 }
