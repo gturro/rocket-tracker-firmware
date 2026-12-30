@@ -320,7 +320,7 @@ void EnrollmentClient::pollEnrollment() {
     const char* apiToken = api["token"] | "";
     const char* mqttUser = mqtt["username"] | "";
     const char* mqttPassword = mqtt["password"] | "";
-    const char* mqttTopic = MQTT_SUBSCRIBE_TOPIC;
+    const char* mqttTopic = mqtt["subscribe_topic"] | "";
 
     ActiveCredentials active = {};
     if (mqttTopic == nullptr ||

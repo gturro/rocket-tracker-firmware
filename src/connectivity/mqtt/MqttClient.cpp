@@ -38,17 +38,6 @@ MqttClient::~MqttClient() {
     stop();
 }
 
-bool MqttClient::begin() {
-    ActiveCredentials credentials;
-    std::snprintf(credentials.deviceId, sizeof(credentials.deviceId), "compiled");
-    std::memset(credentials.apiToken, 'a', 43);
-    credentials.apiToken[43] = '\0';
-    if (MQTT_USER != nullptr) std::snprintf(credentials.mqttUsername, sizeof(credentials.mqttUsername), "%s", MQTT_USER);
-    if (MQTT_PASSWORD != nullptr) std::snprintf(credentials.mqttPassword, sizeof(credentials.mqttPassword), "%s", MQTT_PASSWORD);
-    if (MQTT_SUBSCRIBE_TOPIC != nullptr) std::snprintf(credentials.mqttSubscribeTopic, sizeof(credentials.mqttSubscribeTopic), "%s", MQTT_SUBSCRIBE_TOPIC);
-    return begin(credentials);
-}
-
 bool MqttClient::begin(const ActiveCredentials& credentials) {
     if (client_ != nullptr) {
         logger_.log(Logger::Level::Warning, kTag, "begin() called twice");
@@ -349,8 +338,4 @@ void MqttClient::handleEvent(int32_t eventId,
         default:
             break;
     }
-}
-
-bool MqttClient::hasCredentials() const {
-    return isConfiguredValue(MQTT_USER) && isConfiguredValue(MQTT_PASSWORD);
 }

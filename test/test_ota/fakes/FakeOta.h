@@ -42,6 +42,7 @@ inline int ends = 0;
 inline int restarts = 0;
 inline std::string hash;
 inline std::vector<std::string> authorizations;
+inline std::vector<std::string> urls;
 }
 
 class WiFiClientSecure {
@@ -66,7 +67,11 @@ public:
     void useHTTP10(bool) {}
     void setAcceptEncoding(const char*) {}
     void collectHeaders(const char**, std::size_t) {}
-    bool begin(WiFiClientSecure& client, const char*) { client_ = &client; return true; }
+    bool begin(WiFiClientSecure& client, const char* url) {
+        client_ = &client;
+        fake::urls.push_back(url);
+        return true;
+    }
     void addHeader(const char* name, const String& value) {
         if (std::strcmp(name, "Authorization") == 0) fake::authorizations.push_back(value.value());
     }

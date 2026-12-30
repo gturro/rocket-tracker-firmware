@@ -25,8 +25,13 @@ bool validAuthenticatedConfig(const char* apiToken) {
     const char* url = OTA_MANIFEST_URL;
     if (std::strncmp(url, "https://", 8) != 0) return false;
     const char* path = std::strchr(url + 8, '/');
-    if (path == nullptr || path == url + 8 || std::strcmp(path, kManifestPath) != 0) return false;
-    for (const char* p = url + 8; p < path; ++p) {
+    if (path == nullptr || path == url + 8) return false;
+    // A reverse proxy may serve the API under a prefix, so only the suffix is fixed.
+    const std::size_t pathLength = std::strlen(path);
+    const std::size_t suffixLength = std::strlen(kManifestPath);
+    if (pathLength < suffixLength ||
+        std::strcmp(path + pathLength - suffixLength, kManifestPath) != 0) return false;
+    for (const char* p = url + 8; *p; ++p) {
         const unsigned char c = static_cast<unsigned char>(*p);
         if (c <= 32 || c >= 127 || c == '@' || c == '\\' || c == '?' || c == '#') return false;
     }
@@ -39,18 +44,28 @@ bool validAuthenticatedConfig(const char* apiToken) {
     return true;
 }
 
-bool expectedFirmwareURL(const OtaManifest& manifest) {
+// The backend cannot include a proxy prefix in the URL it returns, so accept the
+// URL with or without it and always download through the configured prefix.
+bool resolveFirmwareURL(OtaManifest& manifest) {
     const char* url = OTA_MANIFEST_URL;
-    if (std::strlen(url) < 8) return false;
     const char* path = std::strchr(url + 8, '/');
     if (path == nullptr) return false;
     const int originLength = static_cast<int>(path - url);
-    char expected[sizeof(manifest.url)];
-    const int length = std::snprintf(expected, sizeof(expected), "%.*s%s%lu",
-                                     originLength, url, kFirmwarePath,
-                                     static_cast<unsigned long>(manifest.version));
-    return length > 0 && static_cast<std::size_t>(length) < sizeof(expected) &&
-           std::strcmp(expected, manifest.url) == 0;
+    const int baseLength = static_cast<int>(std::strlen(url) - std::strlen(kManifestPath));
+    const unsigned long version = manifest.version;
+    char direct[sizeof(manifest.url)];
+    char prefixed[sizeof(manifest.url)];
+    const int directLength = std::snprintf(direct, sizeof(direct), "%.*s%s%lu",
+                                           originLength, url, kFirmwarePath, version);
+    const int prefixedLength = std::snprintf(prefixed, sizeof(prefixed), "%.*s%s%lu",
+                                             baseLength, url, kFirmwarePath, version);
+    if (directLength <= 0 || static_cast<std::size_t>(directLength) >= sizeof(direct) ||
+        prefixedLength <= 0 || static_cast<std::size_t>(prefixedLength) >= sizeof(prefixed) ||
+        (std::strcmp(manifest.url, direct) != 0 && std::strcmp(manifest.url, prefixed) != 0)) {
+        return false;
+    }
+    std::memcpy(manifest.url, prefixed, prefixedLength + 1);
+    return true;
 }
 #endif
 
@@ -79,11 +94,9 @@ bool hasPlainBody(HTTPClient& http) {
 }
 }
 
-void OtaUpdater::begin(bool enabled) {
-    begin(enabled, API_DEVICE_TOKEN);
-}
-
 void OtaUpdater::begin(bool enabled, const char* apiToken) {
+    // The update task reads apiToken_, so leave it untouched while one runs.
+    if (running_.load()) return;
     apiToken_[0] = '\0';
     if (apiToken != nullptr) {
         const size_t length = strnlen(apiToken, sizeof(apiToken_));
@@ -156,7 +169,7 @@ void OtaUpdater::check() {
     }
 
 #if OTA_AUTHENTICATED
-    if (!expectedFirmwareURL(manifest)) {
+    if (!resolveFirmwareURL(manifest)) {
         logger_.log(Logger::Level::Error, "OTA: firmware URL does not match authenticated endpoint");
         return;
     }

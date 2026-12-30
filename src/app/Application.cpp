@@ -278,7 +278,7 @@ void Application::updateMqttProbe(std::uint32_t nowMs, bool wifiConnected, bool 
     if (wifiConnected && mqttClient_.getState() == MqttState::CONNECTED) {
         mqttClient_.stop();
         mqttClient_.setProbeMode(false);
-        mqttReady_ = mqttClient_.begin();
+        mqttReady_ = mqttClient_.begin(configManager_.enrollment().credentials);
         startup_.update(wifiConnected, mqttReady_, synchronized && timezoneReady_, false);
     }
 }

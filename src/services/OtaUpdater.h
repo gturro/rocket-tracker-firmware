@@ -8,7 +8,6 @@ class Logger;
 class OtaUpdater {
 public:
     explicit OtaUpdater(const Logger& logger) : logger_(logger) {}
-    void begin(bool enabled);
     void begin(bool enabled, const char* apiToken);
     void update(std::uint32_t nowMs, bool networkReady);
 
