@@ -9,6 +9,7 @@ class Heartbeat {
 public:
     Heartbeat(const Logger& logger, const char* deviceId)
         : logger_(logger), deviceId_(deviceId) {}
+    void setDeviceId(const char* deviceId) { deviceId_ = deviceId; }
 
     void update(ApiClient& apiClient, std::uint32_t nowMs, bool wifiConnected);
 

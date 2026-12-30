@@ -24,3 +24,22 @@ saved only after a successful connection; on failure the previous network is
 retried, followed by the setup portal if it cannot reconnect. Remote reset is
 not supported. See [remote configuration requirements](remote-configuration-requirements.md)
 for the server and dashboard contract and current limitations.
+
+## Device enrollment
+
+An un-enrolled device starts enrollment only after Wi-Fi provisioning and
+clock synchronization. It keeps Wi-Fi setup higher priority while disconnected.
+The OLED shows the server-issued code and the customer enrollment address.
+
+Production images require a registered P-256 factory key pair provisioned into
+the `factory` NVS namespace, plus a matching public key and factory
+ID registered with the server. The private key is never included in firmware,
+returned by enrollment responses, or written to logs.
+Protection of that namespace and reset survival require hardware-specific
+provisioning and verification; the namespace alone is not a protected partition.
+
+The device durably stores a 256-bit enrollment verifier before requesting
+enrollment. Pending, credential-delivery, and acknowledged active states are
+stored in one versioned NVS record. The API, MQTT, and OTA services remain
+disabled until the server-confirmed active state is durable. Enrollment is not
+yet validated end to end; see [firmware enrollment plan](firmware-enrollment-plan.md).

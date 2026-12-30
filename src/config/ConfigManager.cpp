@@ -1,5 +1,7 @@
 #include "ConfigManager.h"
 
+#include "enrollment/EnrollmentStore.h"
+
 #include <Preferences.h>
 #include <cstring>
 #include <stddef.h>
@@ -57,6 +59,8 @@ uint8_t scheduledBrightness(const DeviceConfig& config, int localMinutes, bool c
 
 ConfigManager::LoadResult ConfigManager::begin() {
     config_ = DeviceConfig{};
+    enrollment_ = EnrollmentRecord{};
+    loadEnrollment();
     Preferences preferences;
     if (!preferences.begin(kNamespace, false)) {
         return LoadResult::StorageError;
@@ -107,6 +111,27 @@ ConfigManager::LoadResult ConfigManager::begin() {
 
 const DeviceConfig& ConfigManager::get() const {
     return config_;
+}
+
+const EnrollmentRecord& ConfigManager::enrollment() const {
+    return enrollment_;
+}
+
+bool ConfigManager::loadEnrollment() {
+    enrollment_ = EnrollmentRecord{};
+    return loadEnrollmentRecord(enrollment_);
+}
+
+bool ConfigManager::saveEnrollment(const EnrollmentRecord& record) {
+    if (!saveEnrollmentRecord(record)) return false;
+    enrollment_ = record;
+    return true;
+}
+
+bool ConfigManager::clearEnrollment() {
+    if (!clearEnrollmentRecord()) return false;
+    enrollment_ = EnrollmentRecord{};
+    return true;
 }
 
 bool ConfigManager::save(const DeviceConfig& config) {

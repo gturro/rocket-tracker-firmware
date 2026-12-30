@@ -21,7 +21,7 @@ constexpr std::size_t kMaxManifestBytes = 2048;
 constexpr char kManifestPath[] = "/api/v1/ota/manifest";
 constexpr char kFirmwarePath[] = "/api/v1/ota/firmware/";
 
-bool validAuthenticatedConfig() {
+bool validAuthenticatedConfig(const char* apiToken) {
     const char* url = OTA_MANIFEST_URL;
     if (std::strncmp(url, "https://", 8) != 0) return false;
     const char* path = std::strchr(url + 8, '/');
@@ -30,8 +30,8 @@ bool validAuthenticatedConfig() {
         const unsigned char c = static_cast<unsigned char>(*p);
         if (c <= 32 || c >= 127 || c == '@' || c == '\\' || c == '?' || c == '#') return false;
     }
-    if (std::strlen(API_DEVICE_TOKEN) != 43) return false;
-    for (const char* p = API_DEVICE_TOKEN; *p; ++p) {
+    if (apiToken == nullptr || std::strlen(apiToken) != 43) return false;
+    for (const char* p = apiToken; *p; ++p) {
         const char c = *p;
         if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
               (c >= '0' && c <= '9') || c == '-' || c == '_')) return false;
@@ -54,7 +54,8 @@ bool expectedFirmwareURL(const OtaManifest& manifest) {
 }
 #endif
 
-bool startRequest(HTTPClient& http, WiFiClientSecure& client, const char* url) {
+bool startRequest(HTTPClient& http, WiFiClientSecure& client, const char* url,
+                  const char* apiToken) {
     client.setCACert(CA_CERT);
     http.setConnectTimeout(kTimeoutMs);
     http.setTimeout(kTimeoutMs);
@@ -65,7 +66,7 @@ bool startRequest(HTTPClient& http, WiFiClientSecure& client, const char* url) {
     http.collectHeaders(headers, 2);
     if (!http.begin(client, url)) return false;
 #if OTA_AUTHENTICATED
-    http.addHeader("Authorization", String("Bearer ") + API_DEVICE_TOKEN);
+    http.addHeader("Authorization", String("Bearer ") + apiToken);
 #endif
     return true;
 }
@@ -79,6 +80,15 @@ bool hasPlainBody(HTTPClient& http) {
 }
 
 void OtaUpdater::begin(bool enabled) {
+    begin(enabled, API_DEVICE_TOKEN);
+}
+
+void OtaUpdater::begin(bool enabled, const char* apiToken) {
+    apiToken_[0] = '\0';
+    if (apiToken != nullptr) {
+        const size_t length = strnlen(apiToken, sizeof(apiToken_));
+        if (length < sizeof(apiToken_)) std::memcpy(apiToken_, apiToken, length + 1);
+    }
     if (!enabled || OTA_MANIFEST_URL[0] == '\0') return;
     if (std::strncmp(OTA_MANIFEST_URL, "https://", 8) != 0 ||
         CA_CERT[0] == '\0' || OTA_FIRMWARE_VERSION <= 0) {
@@ -86,7 +96,7 @@ void OtaUpdater::begin(bool enabled) {
         return;
     }
 #if OTA_AUTHENTICATED
-    if (!validAuthenticatedConfig()) {
+    if (!validAuthenticatedConfig(apiToken_)) {
         logger_.log(Logger::Level::Error, "OTA: invalid authenticated manifest URL or device token");
         return;
     }
@@ -119,7 +129,7 @@ void OtaUpdater::check() {
     {
         WiFiClientSecure client;
         HTTPClient http;
-        if (!startRequest(http, client, OTA_MANIFEST_URL)) {
+        if (!startRequest(http, client, OTA_MANIFEST_URL, apiToken_)) {
             logger_.log(Logger::Level::Error, "OTA: manifest request initialization failed");
             return;
         }
@@ -153,7 +163,7 @@ void OtaUpdater::check() {
 #endif
     WiFiClientSecure client;
     HTTPClient http;
-    if (!startRequest(http, client, manifest.url)) {
+    if (!startRequest(http, client, manifest.url, apiToken_)) {
         logger_.log(Logger::Level::Error, "OTA: firmware request initialization failed");
         return;
     }

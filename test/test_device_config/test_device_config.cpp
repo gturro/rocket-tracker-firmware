@@ -3,6 +3,10 @@
 #include <cassert>
 #include <cstring>
 
+bool loadEnrollmentRecord(EnrollmentRecord&) { return false; }
+bool saveEnrollmentRecord(const EnrollmentRecord&) { return false; }
+bool clearEnrollmentRecord() { return false; }
+
 int main() {
     Preferences::record.clear();
     ConfigManager manager;

@@ -10,6 +10,7 @@
 #include "../services/Heartbeat.h"
 #include "../services/OtaUpdater.h"
 #include "../utils/Logger.h"
+#include "../config/enrollment/EnrollmentClient.h"
 #include "StartupGate.h"
 
 #include <U8g2lib.h>
@@ -34,6 +35,7 @@ private:
     void updateDiagnosticsView(bool wifiConnected, bool synchronized);
     void updateLaunchView(std::uint32_t nowMs, bool synchronized);
     void handleDeviceConfig(const ApiClient::Result& result, const char* body);
+    bool activeCredentials() const;
 
     const char* wifiStatus(bool wifiConnected) const;
     const char* mqttStatus(bool wifiConnected) const;
@@ -44,6 +46,7 @@ private:
     ConfigManager configManager_;
     Diagnostics diagnostics_;
     Logger logger_;
+    EnrollmentClient enrollmentClient_;
     U8G2_SH1106_128X64_NONAME_F_HW_I2C display_;
     DisplayManager displayManager_;
     WifiManager wifiManager_;

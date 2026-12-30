@@ -123,6 +123,9 @@ bool changed(const DisplayViewModel& a, const DisplayViewModel& b) {
            std::memcmp(&a.wifiSetupName, &b.wifiSetupName, sizeof(a.wifiSetupName)) != 0 ||
            std::memcmp(&a.wifiSetupPassword, &b.wifiSetupPassword, sizeof(a.wifiSetupPassword)) != 0 ||
            std::memcmp(&a.wifiSetupIp, &b.wifiSetupIp, sizeof(a.wifiSetupIp)) != 0 ||
+           std::memcmp(&a.enrollmentCode, &b.enrollmentCode, sizeof(a.enrollmentCode)) != 0 ||
+           std::memcmp(&a.enrollmentSite, &b.enrollmentSite, sizeof(a.enrollmentSite)) != 0 ||
+           std::memcmp(&a.enrollmentStatus, &b.enrollmentStatus, sizeof(a.enrollmentStatus)) != 0 ||
            a.scheduleValidated != b.scheduleValidated ||
            a.clockSynchronized != b.clockSynchronized || a.timezoneReady != b.timezoneReady ||
            a.timezoneRevision != b.timezoneRevision ||
@@ -176,6 +179,17 @@ void drawWifiSetup(U8G2& display, const DisplayViewModel& view) {
     display.setCursor(0, 44);
     display.print("Open in browser:");
     textAt(display, 0, 54, view.wifiSetupIp, width);
+}
+
+void drawEnrollment(U8G2& display, const DisplayViewModel& view) {
+    const int width = display.getDisplayWidth();
+    display.setFont(u8g2_font_profont10_tr);
+    centered(display, 2, "DEVICE ENROLLMENT");
+    textAt(display, 0, 16, view.enrollmentStatus, width);
+    display.setFont(u8g2_font_profont17_tf);
+    centered(display, 30, view.enrollmentCode.value);
+    display.setFont(u8g2_font_profont10_tr);
+    textAt(display, 0, 54, view.enrollmentSite, width);
 }
 
 void drawSchedule(U8G2& display, const DisplayViewModel& view) {
@@ -248,6 +262,8 @@ void drawPage(U8G2& display, const DisplayViewModel& view) {
         drawDiagnostics(display, view);
     } else if (view.page == DisplayPage::WifiSetup) {
         drawWifiSetup(display, view);
+    } else if (view.page == DisplayPage::Enrollment) {
+        drawEnrollment(display, view);
     } else if (!view.scheduleValidated) {
         centered(display, 24, "SCHEDULE UNAVAILABLE");
     } else if (view.page == DisplayPage::Schedule) {

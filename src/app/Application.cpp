@@ -54,11 +54,12 @@ namespace {
 
 Application::Application()
     : logger_(espLogSink),
+      enrollmentClient_(configManager_, logger_),
       display_(U8G2_R0, U8X8_PIN_NONE),
       displayManager_(display_, 250),
       wifiManager_(logger_),
       mqttClient_(logger_),
-      heartbeat_(logger_, API_DEVICE_ID),
+      heartbeat_(logger_, ""),
       otaUpdater_(logger_),
       launchSync_(logger_) {}
 
@@ -82,7 +83,6 @@ void Application::begin() {
         logger_.log(Logger::Level::Warning, "Configuration invalid; using defaults");
     }
     applyTimezone();
-    otaUpdater_.begin(configManager_.get().autoUpdate);
 
     if (!Wire.begin(kOledSdaPin, kOledSclPin)) {
         diagnostics_.recordError();
@@ -114,6 +114,7 @@ void Application::begin() {
     };
 
     wifiManager_.begin();
+    enrollmentClient_.begin(httpsClient_);
     if (NTP_SERVER[0] == '\0') {
         logger_.log(Logger::Level::Error, "Configure NTP_SERVER");
     }
@@ -124,6 +125,9 @@ void Application::begin() {
 
 void Application::beginApi() {
     apiBeginAttempted_ = true;
+    if (!activeCredentials()) return;
+    const ActiveCredentials& credentials = configManager_.enrollment().credentials;
+    heartbeat_.setDeviceId(credentials.deviceId);
     char url[192] = {};
     const size_t baseUrlLength = std::strlen(API_BASE_URL);
     const char* separator =
@@ -135,7 +139,7 @@ void Application::beginApi() {
     } else if (std::strncmp(url, "https://", 8) == 0) {
         if (CA_CERT[0] != '\0') {
             httpsClient_.setCACert(CA_CERT);
-            apiReady_ = apiClient_.begin(httpsClient_, url, API_DEVICE_TOKEN);
+            apiReady_ = apiClient_.begin(httpsClient_, url, credentials.apiToken);
         } else {
             logger_.log(Logger::Level::Error, "HTTPS requires CA_CERT");
         }
@@ -150,8 +154,9 @@ void Application::beginApi() {
 
 void Application::beginMqtt() {
     mqttBeginAttempted_ = true;
+    if (!activeCredentials()) return;
     mqttClient_.setProbeMode(true);
-    mqttReady_ = mqttClient_.begin();
+    mqttReady_ = mqttClient_.begin(configManager_.enrollment().credentials);
     if (!mqttReady_) {
         diagnostics_.recordError();
         logger_.log(Logger::Level::Error, "MQTT client not initialized");
@@ -169,6 +174,7 @@ void Application::update() {
     startClockSync(wifiConnected);
     const bool synchronized = clockSynchronized.load();
     updateBrightness(synchronized && timezoneReady_);
+    enrollmentClient_.update(wifiConnected, synchronized, nowMs);
     otaUpdater_.update(nowMs, wifiConnected && synchronized);
 
     if (apiReady_) {
@@ -218,6 +224,10 @@ void Application::updateBrightness(bool synchronized) {
     }
 }
 
+bool Application::activeCredentials() const {
+    return configManager_.enrollment().state == EnrollmentState::Active;
+}
+
 void Application::updateServices(std::uint32_t nowMs, bool wifiConnected, bool synchronized) {
     struct timeval now = {};
     gettimeofday(&now, nullptr);
@@ -230,6 +240,14 @@ void Application::updateServices(std::uint32_t nowMs, bool wifiConnected, bool s
         if (mqttReady_ && !wifiConnected) mqttClient_.update(nowMs, false);
         return;
     }
+
+    if (!activeCredentials()) {
+        mqttReady_ = false;
+        apiReady_ = false;
+        return;
+    }
+    otaUpdater_.begin(configManager_.get().autoUpdate,
+                      configManager_.enrollment().credentials.apiToken);
 
     if (!apiBeginAttempted_) beginApi();
     if (!apiReady_) return;
@@ -293,6 +311,26 @@ void Application::updateView(std::uint32_t nowMs, bool wifiConnected, bool synch
         setText(view_.wifiSetupName, wifiManager_.portalName().c_str());
         setText(view_.wifiSetupPassword, wifiManager_.portalPassword());
         setText(view_.wifiSetupIp, wifiManager_.portalIpAddress().c_str());
+    } else if (!activeCredentials()) {
+        view_.page = DisplayPage::Enrollment;
+        const EnrollmentRecord& enrollment = configManager_.enrollment();
+        if (enrollment.code[0] != '\0') {
+            setText(view_.enrollmentCode, enrollment.code);
+            setText(view_.enrollmentStatus, "ENTER CODE");
+        } else if (enrollment.state == EnrollmentState::AwaitingAcknowledgment) {
+            setText(view_.enrollmentCode, "");
+            setText(view_.enrollmentStatus, "ACTIVATING");
+        } else if (!wifiConnected) {
+            setText(view_.enrollmentCode, "");
+            setText(view_.enrollmentStatus, "WIFI REQUIRED");
+        } else if (!synchronized) {
+            setText(view_.enrollmentCode, "");
+            setText(view_.enrollmentStatus, "WAIT FOR CLOCK");
+        } else {
+            setText(view_.enrollmentCode, "");
+            setText(view_.enrollmentStatus, "ENROLLING");
+        }
+        setText(view_.enrollmentSite, ENROLLMENT_SITE_URL);
     } else if (!startup_.ready() || cycleBlocked_) {
         view_.page = DisplayPage::Diagnostics;
     } else {
@@ -463,6 +501,7 @@ const char* Application::wifiStatus(bool wifiConnected) const {
 }
 
 const char* Application::mqttStatus(bool wifiConnected) const {
+    if (!activeCredentials()) return "WAIT";
     if (!mqttBeginAttempted_) return "WAIT";
     if (!mqttReady_) return "ERROR";
     if (!wifiConnected) return "WAIT";
@@ -472,6 +511,7 @@ const char* Application::mqttStatus(bool wifiConnected) const {
 }
 
 const char* Application::apiStatus(bool wifiConnected) const {
+    if (!activeCredentials()) return "WAIT";
     if (!apiBeginAttempted_) return "WAIT";
     if (!apiReady_) return "ERROR";
     using Failure = LaunchSync::RequestFailure;
@@ -514,6 +554,8 @@ void Application::diagnosticMessage(char* output, std::size_t capacity,
         service = "CLOCK"; state = "config error";
     } else if (!synchronized) {
         service = "CLOCK"; state = "syncing";
+    } else if (!activeCredentials()) {
+        service = "ENROLL"; state = "waiting";
     } else if (!apiReady_) {
         service = "API"; state = "config error";
     } else if (launchSync_.requestFailure() != Failure::None) {
