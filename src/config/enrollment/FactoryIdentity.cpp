@@ -89,6 +89,6 @@ bool FactoryIdentity::sign(const uint8_t* message, size_t messageLength,
                                  digest, sizeof(digest),
                                  signature, sizeof(signature), &signatureLength);
     psa_destroy_key(keyId);
-    if (cryptoStatus != PSA_SUCCESS) return false;
+    if (cryptoStatus != PSA_SUCCESS || signatureLength != sizeof(signature)) return false;
     return base64UrlEncode(signature, signatureLength, proof, proofCapacity) != 0;
 }

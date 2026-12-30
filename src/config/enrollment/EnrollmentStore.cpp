@@ -44,9 +44,8 @@ bool encode(const EnrollmentRecord& record, uint8_t* output) {
          !validMqttTopic(record.credentials.mqttSubscribeTopic))) {
         return false;
     }
-    if (record.state != EnrollmentState::None &&
-        (record.enrollmentId[0] == '\0' ||
-         strnlen(record.enrollmentId, sizeof(record.enrollmentId)) >= sizeof(record.enrollmentId))) {
+    if (strnlen(record.enrollmentId, sizeof(record.enrollmentId)) >= sizeof(record.enrollmentId) ||
+        (record.state != EnrollmentState::Pending && record.enrollmentId[0] == '\0')) {
         return false;
     }
 
@@ -65,6 +64,7 @@ bool encode(const EnrollmentRecord& record, uint8_t* output) {
     encodeString(output, offset, record.credentials.mqttUsername, sizeof(record.credentials.mqttUsername));
     encodeString(output, offset, record.credentials.mqttPassword, sizeof(record.credentials.mqttPassword));
     encodeString(output, offset, record.credentials.mqttSubscribeTopic, sizeof(record.credentials.mqttSubscribeTopic));
+    ++offset;  // Reserved byte in the version 1 record.
     output[kRecordSize - 1] = checksum(output, kRecordSize);
     return offset == kRecordSize - 1;
 }
@@ -90,10 +90,11 @@ bool decode(const uint8_t* input, EnrollmentRecord& record) {
     decodeString(input, offset, record.credentials.mqttUsername, sizeof(record.credentials.mqttUsername));
     decodeString(input, offset, record.credentials.mqttPassword, sizeof(record.credentials.mqttPassword));
     decodeString(input, offset, record.credentials.mqttSubscribeTopic, sizeof(record.credentials.mqttSubscribeTopic));
+    ++offset;
     record.state = state;
 
     if (offset != kRecordSize - 1) return false;
-    if (record.state == EnrollmentState::Pending) return record.enrollmentId[0] != '\0';
+    if (record.state == EnrollmentState::Pending) return true;
     return validDeviceId(record.credentials.deviceId) &&
            validBase64Url(record.credentials.apiToken, 43) &&
            record.credentials.mqttUsername[0] != '\0' &&

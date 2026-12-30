@@ -9,6 +9,9 @@ inline constexpr const char* API_LAUNCH_ENDPOINT = "CHANGE_ME";
 inline constexpr const char* API_DEVICE_ID = "";
 inline constexpr const char* API_DEVICE_TOKEN = "";
 
+inline constexpr const char* ENROLLMENT_BASE_URL = "";
+inline constexpr const char* ENROLLMENT_SITE_URL = "";
+
 // MQTT WebSocket endpoint on the reverse proxy (unencrypted; use only on a trusted network)
 inline constexpr const char* MQTT_URI = "CHANGE_ME";
 

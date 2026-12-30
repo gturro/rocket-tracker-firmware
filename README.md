@@ -35,6 +35,13 @@ Production images require a registered P-256 factory key pair provisioned into
 the `factory` NVS namespace, plus a matching public key and factory
 ID registered with the server. The private key is never included in firmware,
 returned by enrollment responses, or written to logs.
+Register the uncompressed 65-byte SEC1 P-256 public point as unpadded
+base64url. Firmware and backend use enrollment protocol 2 with raw 64-byte
+ECDSA signatures. Configure `MQTT_SUBSCRIBE_TOPIC` to the topic authorized by
+the broker; it is not supplied in the credential-delivery response.
+Set `ENROLLMENT_BASE_URL` to the HTTPS backend URL ending in
+`/api/v1/enrollment` (without a trailing slash), and `ENROLLMENT_SITE_URL` to
+the customer-facing address displayed on the device.
 Protection of that namespace and reset survival require hardware-specific
 provisioning and verification; the namespace alone is not a protected partition.
 
