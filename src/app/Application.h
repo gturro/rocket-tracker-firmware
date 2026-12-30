@@ -23,6 +23,8 @@ public:
 
 private:
     void startClockSync(bool wifiConnected);
+    void applyTimezone();
+    void updateBrightness(bool synchronized);
     void beginApi();
     void beginMqtt();
     void updateServices(std::uint32_t nowMs, bool wifiConnected, bool synchronized);
@@ -57,10 +59,12 @@ private:
     bool started_ = false;
     bool ntpStarted_ = false;
     bool timezoneReady_ = false;
+    std::uint32_t timezoneRevision_ = 0;
     bool apiBeginAttempted_ = false;
     bool mqttBeginAttempted_ = false;
     bool mqttReady_ = false;
     bool apiReady_ = false;
     bool cycleBlocked_ = false;
     int displayedHttpStatus_ = 0;
+    int displayedBrightness_ = -1;
 };

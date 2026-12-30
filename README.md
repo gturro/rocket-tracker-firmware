@@ -1,5 +1,4 @@
 # rocket-tracker-firmware
-# rocket-tracker-firmware
 
 ## Wi-Fi setup
 
@@ -18,3 +17,10 @@ Failed submissions do not replace the saved credentials.
 
 The setup password is shared by all devices and is not secret. Anyone nearby
 can access the portal while it is active.
+
+Remote configuration supports display timezone, time/date formats, brightness,
+scheduled night brightness and Wi-Fi network changes. A new Wi-Fi network is
+saved only after a successful connection; on failure the previous network is
+retried, followed by the setup portal if it cannot reconnect. Remote reset is
+not supported. See [remote configuration requirements](remote-configuration-requirements.md)
+for the server and dashboard contract and current limitations.

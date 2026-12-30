@@ -83,10 +83,26 @@ void scheduledDate(const DisplayViewModel& view, char* output, std::size_t capac
         std::snprintf(output, capacity, "TIME UNAVAILABLE");
         return;
     }
-    const int hour = local.tm_hour % 12 == 0 ? 12 : local.tm_hour % 12;
-    std::snprintf(output, capacity, "%02d/%02d %02d:%02d %s",
-                  local.tm_mday, local.tm_mon + 1, hour, local.tm_min,
-                  local.tm_hour < 12 ? "am" : "pm");
+    char date[16] = {};
+    if (view.dateFormat == DeviceConfig::DateFormat::Iso) {
+        if (std::strftime(date, sizeof(date), "%Y-%m-%d", &local) == 0) {
+            std::snprintf(output, capacity, "TIME UNAVAILABLE");
+            return;
+        }
+    } else {
+        const int first = view.dateFormat == DeviceConfig::DateFormat::MonthDay
+                              ? local.tm_mon + 1 : local.tm_mday;
+        const int second = view.dateFormat == DeviceConfig::DateFormat::MonthDay
+                               ? local.tm_mday : local.tm_mon + 1;
+        std::snprintf(date, sizeof(date), "%02d/%02d", first, second);
+    }
+    if (view.time24Hour) {
+        std::snprintf(output, capacity, "%s %02d:%02d", date, local.tm_hour, local.tm_min);
+    } else {
+        const int hour = local.tm_hour % 12 == 0 ? 12 : local.tm_hour % 12;
+        std::snprintf(output, capacity, "%s %02d:%02d %s", date, hour, local.tm_min,
+                      local.tm_hour < 12 ? "am" : "pm");
+    }
 }
 
 void formatHours(char* output, std::size_t capacity, const char* prefix,
@@ -109,6 +125,8 @@ bool changed(const DisplayViewModel& a, const DisplayViewModel& b) {
            std::memcmp(&a.wifiSetupIp, &b.wifiSetupIp, sizeof(a.wifiSetupIp)) != 0 ||
            a.scheduleValidated != b.scheduleValidated ||
            a.clockSynchronized != b.clockSynchronized || a.timezoneReady != b.timezoneReady ||
+           a.timezoneRevision != b.timezoneRevision ||
+           a.time24Hour != b.time24Hour || a.dateFormat != b.dateFormat ||
            a.netUnixSeconds != b.netUnixSeconds || a.statusValidated != b.statusValidated ||
            a.status != b.status || a.trajectoryValidated != b.trajectoryValidated ||
            a.trajectoryData != b.trajectoryData ||

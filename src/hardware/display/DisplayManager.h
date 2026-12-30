@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "../../config/DeviceConfig.h"
 #include "TrajectoryGraph.h"
 
 class U8G2;
@@ -49,6 +50,9 @@ struct DisplayViewModel {
     DisplayText eventName;
     std::int64_t netUnixSeconds = 0;
     bool timezoneReady = false;
+    std::uint32_t timezoneRevision = 0;
+    bool time24Hour = false;
+    DeviceConfig::DateFormat dateFormat = DeviceConfig::DateFormat::DayMonth;
     bool clockSynchronized = false;
     std::uint64_t secondsRemaining = 0;
 

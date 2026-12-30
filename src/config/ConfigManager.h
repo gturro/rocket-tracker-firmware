@@ -17,7 +17,6 @@ public:
 
     // Updates the in-memory copy only after the complete record is persisted.
     bool save(const DeviceConfig& config);
-    bool eraseStorage();
 
 private:
     DeviceConfig config_;

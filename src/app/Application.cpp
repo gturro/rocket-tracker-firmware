@@ -20,8 +20,6 @@
 namespace {
     constexpr int kOledSdaPin = 6;
     constexpr int kOledSclPin = 9;
-    // POSIX TZ string for Europe/Madrid: CET (UTC+1), CEST (UTC+2), EU DST rules.
-    constexpr char kMadridTimezone[] = "CET-1CEST,M3.5.0/2,M10.5.0/3";
     std::atomic<bool> clockSynchronized{false};
     void onClockSynchronized(struct timeval*) { clockSynchronized.store(true); }
 
@@ -29,6 +27,28 @@ namespace {
         if (std::strncmp(text.value, value, sizeof(text.value) - 1) != 0) {
             std::snprintf(text.value, sizeof(text.value), "%s", value);
         }
+    }
+
+    bool copyJsonString(JsonVariantConst value, char* destination, size_t capacity) {
+        if (!value.is<const char*>()) return false;
+        const JsonString text = value.as<JsonString>();
+        if (text.isNull() || text.size() >= capacity ||
+            std::strlen(text.c_str()) != text.size()) return false;
+        std::memcpy(destination, text.c_str(), text.size() + 1);
+        return true;
+    }
+
+    bool parseMinute(JsonVariantConst value, uint16_t& minutes) {
+        char text[6] = {};
+        if (!copyJsonString(value, text, sizeof(text)) || std::strlen(text) != 5 ||
+            text[2] != ':' || text[0] < '0' || text[0] > '9' ||
+            text[1] < '0' || text[1] > '9' || text[3] < '0' || text[3] > '9' ||
+            text[4] < '0' || text[4] > '9') return false;
+        const int hour = (text[0] - '0') * 10 + text[1] - '0';
+        const int minute = (text[3] - '0') * 10 + text[4] - '0';
+        if (hour > 23 || minute > 59) return false;
+        minutes = static_cast<uint16_t>(hour * 60 + minute);
+        return true;
     }
 }
 
@@ -52,12 +72,6 @@ void Application::begin() {
     }
     logger_.log(Logger::Level::Info, "TEST OTA 2");
 
-    timezoneReady_ = setenv("TZ", kMadridTimezone, 1) == 0;
-    if (timezoneReady_) {
-        tzset();
-    } else {
-        logger_.log(Logger::Level::Error, "Display timezone initialization failed");
-    }
     diagnostics_.begin();
     const ConfigManager::LoadResult result = configManager_.begin();
     if (result == ConfigManager::LoadResult::StorageError) {
@@ -67,6 +81,7 @@ void Application::begin() {
         diagnostics_.recordError();
         logger_.log(Logger::Level::Warning, "Configuration invalid; using defaults");
     }
+    applyTimezone();
     otaUpdater_.begin(configManager_.get().autoUpdate);
 
     if (!Wire.begin(kOledSdaPin, kOledSclPin)) {
@@ -76,7 +91,7 @@ void Application::begin() {
         diagnostics_.recordError();
         logger_.log(Logger::Level::Error, "OLED initialization failed");
     } else {
-        display_.setContrast(configManager_.get().brightness);
+        updateBrightness(false);
     }
 
     view_ = DisplayViewModel{
@@ -153,6 +168,7 @@ void Application::update() {
     const bool wifiConnected = wifiManager_.isConnected();
     startClockSync(wifiConnected);
     const bool synchronized = clockSynchronized.load();
+    updateBrightness(synchronized && timezoneReady_);
     otaUpdater_.update(nowMs, wifiConnected && synchronized);
 
     if (apiReady_) {
@@ -176,8 +192,29 @@ void Application::update() {
 void Application::startClockSync(bool wifiConnected) {
     if (wifiConnected && timezoneReady_ && !ntpStarted_ && NTP_SERVER[0] != '\0') {
         sntp_set_time_sync_notification_cb(onClockSynchronized);
-        configTzTime(kMadridTimezone, NTP_SERVER);
+        configTzTime(configManager_.get().timezoneRule, NTP_SERVER);
         ntpStarted_ = true;
+    }
+}
+
+void Application::applyTimezone() {
+    timezoneReady_ = setenv("TZ", configManager_.get().timezoneRule, 1) == 0;
+    if (timezoneReady_) {
+        tzset();
+        ++timezoneRevision_;
+    }
+    else logger_.log(Logger::Level::Error, "Display timezone initialization failed");
+}
+
+void Application::updateBrightness(bool synchronized) {
+    const time_t now = time(nullptr);
+    std::tm local = {};
+    const bool ready = synchronized && now > 0 && localtime_r(&now, &local) != nullptr;
+    const int minutes = ready ? local.tm_hour * 60 + local.tm_min : 0;
+    const int brightness = scheduledBrightness(configManager_.get(), minutes, ready);
+    if (displayedBrightness_ != brightness) {
+        display_.setContrast(static_cast<std::uint8_t>(brightness));
+        displayedBrightness_ = brightness;
     }
 }
 
@@ -243,6 +280,9 @@ void Application::updateCycleState(bool wifiConnected) {
 void Application::updateView(std::uint32_t nowMs, bool wifiConnected, bool synchronized) {
     view_.clockSynchronized = synchronized;
     view_.timezoneReady = timezoneReady_;
+    view_.timezoneRevision = timezoneRevision_;
+    view_.time24Hour = configManager_.get().time24Hour;
+    view_.dateFormat = configManager_.get().dateFormat;
     view_.scheduleValidated = launchSync_.hasLaunch();
     view_.trajectoryValidated = launchSync_.hasLaunch();
     view_.statusValidated = launchSync_.hasLaunch();
@@ -319,9 +359,10 @@ void Application::handleDeviceConfig(const ApiClient::Result& result, const char
         return;
     }
 
+    DeviceConfig updated = configManager_.get();
+    bool timezoneChanged = false;
     JsonVariantConst brightness = config["brightness"];
     if (!brightness.isNull()) {
-        double value = 0;
         const bool numeric = !brightness.is<bool>() &&
             (brightness.is<double>() || brightness.is<long long>() ||
              brightness.is<unsigned long long>());
@@ -330,40 +371,84 @@ void Application::handleDeviceConfig(const ApiClient::Result& result, const char
                         "Device config brightness is invalid");
             return;
         }
-        value = brightness.as<double>();
+        const double value = brightness.as<double>();
         if (!std::isfinite(value) || value < 0 || value > 255 || std::floor(value) != value) {
             logger_.log(Logger::Level::Warning, "Heartbeat",
                         "Device config brightness is outside 0-255");
             return;
         }
 
-        DeviceConfig updated = configManager_.get();
         updated.brightness = static_cast<std::uint8_t>(value);
-        if (!configManager_.save(updated)) {
-            diagnostics_.recordError();
-            logger_.log(Logger::Level::Error, "Heartbeat",
-                        "Could not persist device brightness");
+    } else if (config["timezone"].is<JsonObjectConst>()) {
+        JsonObjectConst timezone = config["timezone"];
+        if (timezone.size() != 2 ||
+            !copyJsonString(timezone["name"], updated.timezone, sizeof(updated.timezone)) ||
+            !copyJsonString(timezone["posix"], updated.timezoneRule, sizeof(updated.timezoneRule))) {
+            logger_.log(Logger::Level::Warning, "Heartbeat", "Device timezone is invalid");
             return;
         }
-        display_.setContrast(updated.brightness);
-        logger_.log(Logger::Level::Info, "Heartbeat", "Device brightness updated");
+        timezoneChanged = true;
+    } else if (config["timeFormat"].is<const char*>()) {
+        char format[4] = {};
+        if (!copyJsonString(config["timeFormat"], format, sizeof(format)) ||
+            (std::strcmp(format, "12h") != 0 && std::strcmp(format, "24h") != 0)) {
+            logger_.log(Logger::Level::Warning, "Heartbeat", "Device time format is invalid");
+            return;
+        }
+        updated.time24Hour = std::strcmp(format, "24h") == 0;
+    } else if (config["dateFormat"].is<const char*>()) {
+        char format[11] = {};
+        if (!copyJsonString(config["dateFormat"], format, sizeof(format))) {
+            logger_.log(Logger::Level::Warning, "Heartbeat", "Device date format is invalid");
+            return;
+        }
+        if (std::strcmp(format, "DD/MM") == 0) updated.dateFormat = DeviceConfig::DateFormat::DayMonth;
+        else if (std::strcmp(format, "MM/DD") == 0) updated.dateFormat = DeviceConfig::DateFormat::MonthDay;
+        else if (std::strcmp(format, "YYYY-MM-DD") == 0) updated.dateFormat = DeviceConfig::DateFormat::Iso;
+        else {
+            logger_.log(Logger::Level::Warning, "Heartbeat", "Device date format is invalid");
+            return;
+        }
+    } else if (config["nightMode"].is<JsonObjectConst>()) {
+        JsonObjectConst night = config["nightMode"];
+        if (night.size() != 4 || !night["enabled"].is<bool>() ||
+            !night["brightness"].is<int>() || night["brightness"].is<bool>() ||
+            night["brightness"].as<int>() < 0 || night["brightness"].as<int>() > 255 ||
+            !parseMinute(night["start"], updated.nightStart) ||
+            !parseMinute(night["end"], updated.nightEnd)) {
+            logger_.log(Logger::Level::Warning, "Heartbeat", "Device night mode is invalid");
+            return;
+        }
+        updated.nightEnabled = night["enabled"].as<bool>();
+        updated.nightBrightness = static_cast<uint8_t>(night["brightness"].as<int>());
+    } else if (config["wifi"].is<JsonObjectConst>()) {
+        JsonObjectConst wifi = config["wifi"];
+        char ssid[33] = {};
+        char password[65] = {};
+        if (wifi.size() != 2 || !copyJsonString(wifi["ssid"], ssid, sizeof(ssid)) ||
+            !copyJsonString(wifi["password"], password, sizeof(password)) ||
+            !wifiManager_.requestNetworkChange(ssid, password)) {
+            logger_.log(Logger::Level::Warning, "Heartbeat", "Device Wi-Fi change rejected");
+        }
+        std::memset(password, 0, sizeof(password));
+        return;
+    } else {
+        logger_.log(Logger::Level::Warning, "Heartbeat", "Device config action is invalid");
         return;
     }
 
-    JsonVariantConst resetNvs = config["resetNvs"];
-    if (resetNvs.is<bool>() && resetNvs.as<bool>()) {
-        if (!configManager_.eraseStorage()) {
-            diagnostics_.recordError();
-            logger_.log(Logger::Level::Error, "Heartbeat", "Could not erase NVS storage");
-            return;
-        }
-        logger_.log(Logger::Level::Warning, "Heartbeat",
-                    "NVS storage erased; restarting device");
-        ESP.restart();
+    if (!validDeviceConfig(updated)) {
+        logger_.log(Logger::Level::Warning, "Heartbeat", "Device config values are invalid");
         return;
     }
-
-    logger_.log(Logger::Level::Warning, "Heartbeat", "Device config action is invalid");
+    if (!configManager_.save(updated)) {
+        diagnostics_.recordError();
+        logger_.log(Logger::Level::Error, "Heartbeat", "Could not persist device config");
+        return;
+    }
+    if (timezoneChanged) applyTimezone();
+    updateBrightness(clockSynchronized.load() && timezoneReady_);
+    logger_.log(Logger::Level::Info, "Heartbeat", "Device config updated");
 }
 
 const char* Application::wifiStatus(bool wifiConnected) const {
