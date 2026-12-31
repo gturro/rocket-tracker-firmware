@@ -6,6 +6,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <mqtt_client.h>
+#include "../../config/enrollment/EnrollmentStore.h"
 
 class Logger;
 
@@ -32,7 +33,7 @@ public:
     MqttClient& operator=(const MqttClient&) = delete;
     ~MqttClient();
 
-    bool begin();
+    bool begin(const ActiveCredentials& credentials);
     void update(uint32_t now, bool networkConnected);
     MqttState getState() const;
     bool hasConnectionFailure() const;
@@ -52,7 +53,6 @@ private:
 
     bool startConnection(uint32_t now);
     bool stopConnection(uint32_t now);
-    bool hasCredentials() const;
     static void onEvent(void* handlerArgument,
                         esp_event_base_t eventBase,
                         int32_t eventId,

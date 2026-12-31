@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <cstdio>
 #include <esp_idf_version.h>
 
 #include "config.h"
@@ -19,6 +20,16 @@ bool elapsed(uint32_t now, uint32_t then, uint32_t interval) {
     // A callback can record a timestamp just after the loop sampled now.
     return difference <= UINT32_MAX / 2 && difference >= interval;
 }
+
+bool validFixedCredentials(const ActiveCredentials& credentials) {
+    return validDeviceId(credentials.deviceId) &&
+           validBase64Url(credentials.apiToken, 43) &&
+           credentials.mqttUsername[0] != '\0' &&
+           strnlen(credentials.mqttUsername, 65) < 65 &&
+           credentials.mqttPassword[0] != '\0' &&
+           strnlen(credentials.mqttPassword, 65) < 65 &&
+           validMqttTopic(credentials.mqttSubscribeTopic);
+}
 }  // namespace
 
 MqttClient::MqttClient(const Logger& logger) : logger_(logger) {}
@@ -27,7 +38,7 @@ MqttClient::~MqttClient() {
     stop();
 }
 
-bool MqttClient::begin() {
+bool MqttClient::begin(const ActiveCredentials& credentials) {
     if (client_ != nullptr) {
         logger_.log(Logger::Level::Warning, kTag, "begin() called twice");
         return false;
@@ -35,15 +46,16 @@ bool MqttClient::begin() {
 
     const char* caCertificate = CA_CERT;
     if (MQTT_URI == nullptr || std::strncmp(MQTT_URI, "wss://", 6) != 0 ||
-        caCertificate == nullptr || caCertificate[0] == '\0' || !hasCredentials() ||
-        MQTT_SUBSCRIBE_TOPIC == nullptr) {
+        caCertificate == nullptr || caCertificate[0] == '\0' ||
+        !validFixedCredentials(credentials) ||
+        credentials.mqttSubscribeTopic[0] == '\0') {
         logger_.log(Logger::Level::Warning, kTag, "MQTT requires WSS, a CA certificate, and credentials");
         return false;
     }
     const char* brokerUri = MQTT_URI;
-    const char* username = MQTT_USER;
-    const char* password = MQTT_PASSWORD;
-    const char* subscribeTopic = MQTT_SUBSCRIBE_TOPIC;
+    const char* username = credentials.mqttUsername;
+    const char* password = credentials.mqttPassword;
+    const char* subscribeTopic = credentials.mqttSubscribeTopic;
 
     // Calculate source string lengths.
     const size_t uriLength = strlen(brokerUri);
@@ -326,8 +338,4 @@ void MqttClient::handleEvent(int32_t eventId,
         default:
             break;
     }
-}
-
-bool MqttClient::hasCredentials() const {
-    return isConfiguredValue(MQTT_USER) && isConfiguredValue(MQTT_PASSWORD);
 }

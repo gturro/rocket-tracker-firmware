@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DeviceConfig.h"
+#include "enrollment/EnrollmentStore.h"
 
 class ConfigManager {
 public:
@@ -17,8 +18,13 @@ public:
 
     // Updates the in-memory copy only after the complete record is persisted.
     bool save(const DeviceConfig& config);
-    bool eraseStorage();
+
+    const EnrollmentRecord& enrollment() const;
+    bool loadEnrollment();
+    bool saveEnrollment(const EnrollmentRecord& record);
+    bool clearEnrollment();
 
 private:
     DeviceConfig config_;
+    EnrollmentRecord enrollment_;
 };

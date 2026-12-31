@@ -160,6 +160,9 @@ bool ApiClient::consumeResult(Operation operation, ResultHandler handler, void* 
     }
 
     handler(context, result_, responseBody_);
+    if (operation == Operation::DeviceConfig) {
+        std::memset(responseBody_, 0, sizeof(responseBody_));
+    }
     resultAvailable_ = false;
     busy_ = false;
     xSemaphoreGive(resultMutex_);

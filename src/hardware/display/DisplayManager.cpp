@@ -83,10 +83,26 @@ void scheduledDate(const DisplayViewModel& view, char* output, std::size_t capac
         std::snprintf(output, capacity, "TIME UNAVAILABLE");
         return;
     }
-    const int hour = local.tm_hour % 12 == 0 ? 12 : local.tm_hour % 12;
-    std::snprintf(output, capacity, "%02d/%02d %02d:%02d %s",
-                  local.tm_mday, local.tm_mon + 1, hour, local.tm_min,
-                  local.tm_hour < 12 ? "am" : "pm");
+    char date[16] = {};
+    if (view.dateFormat == DeviceConfig::DateFormat::Iso) {
+        if (std::strftime(date, sizeof(date), "%Y-%m-%d", &local) == 0) {
+            std::snprintf(output, capacity, "TIME UNAVAILABLE");
+            return;
+        }
+    } else {
+        const int first = view.dateFormat == DeviceConfig::DateFormat::MonthDay
+                              ? local.tm_mon + 1 : local.tm_mday;
+        const int second = view.dateFormat == DeviceConfig::DateFormat::MonthDay
+                               ? local.tm_mday : local.tm_mon + 1;
+        std::snprintf(date, sizeof(date), "%02d/%02d", first, second);
+    }
+    if (view.time24Hour) {
+        std::snprintf(output, capacity, "%s %02d:%02d", date, local.tm_hour, local.tm_min);
+    } else {
+        const int hour = local.tm_hour % 12 == 0 ? 12 : local.tm_hour % 12;
+        std::snprintf(output, capacity, "%s %02d:%02d %s", date, hour, local.tm_min,
+                      local.tm_hour < 12 ? "am" : "pm");
+    }
 }
 
 void formatHours(char* output, std::size_t capacity, const char* prefix,
@@ -107,8 +123,13 @@ bool changed(const DisplayViewModel& a, const DisplayViewModel& b) {
            std::memcmp(&a.wifiSetupName, &b.wifiSetupName, sizeof(a.wifiSetupName)) != 0 ||
            std::memcmp(&a.wifiSetupPassword, &b.wifiSetupPassword, sizeof(a.wifiSetupPassword)) != 0 ||
            std::memcmp(&a.wifiSetupIp, &b.wifiSetupIp, sizeof(a.wifiSetupIp)) != 0 ||
+           std::memcmp(&a.enrollmentCode, &b.enrollmentCode, sizeof(a.enrollmentCode)) != 0 ||
+           std::memcmp(&a.enrollmentSite, &b.enrollmentSite, sizeof(a.enrollmentSite)) != 0 ||
+           std::memcmp(&a.enrollmentStatus, &b.enrollmentStatus, sizeof(a.enrollmentStatus)) != 0 ||
            a.scheduleValidated != b.scheduleValidated ||
            a.clockSynchronized != b.clockSynchronized || a.timezoneReady != b.timezoneReady ||
+           a.timezoneRevision != b.timezoneRevision ||
+           a.time24Hour != b.time24Hour || a.dateFormat != b.dateFormat ||
            a.netUnixSeconds != b.netUnixSeconds || a.statusValidated != b.statusValidated ||
            a.status != b.status || a.trajectoryValidated != b.trajectoryValidated ||
            a.trajectoryData != b.trajectoryData ||
@@ -158,6 +179,17 @@ void drawWifiSetup(U8G2& display, const DisplayViewModel& view) {
     display.setCursor(0, 44);
     display.print("Open in browser:");
     textAt(display, 0, 54, view.wifiSetupIp, width);
+}
+
+void drawEnrollment(U8G2& display, const DisplayViewModel& view) {
+    const int width = display.getDisplayWidth();
+    display.setFont(u8g2_font_profont10_tr);
+    centered(display, 2, "DEVICE ENROLLMENT");
+    textAt(display, 0, 16, view.enrollmentStatus, width);
+    display.setFont(u8g2_font_profont17_tf);
+    centered(display, 30, view.enrollmentCode.value);
+    display.setFont(u8g2_font_profont10_tr);
+    textAt(display, 0, 54, view.enrollmentSite, width);
 }
 
 void drawSchedule(U8G2& display, const DisplayViewModel& view) {
@@ -230,6 +262,8 @@ void drawPage(U8G2& display, const DisplayViewModel& view) {
         drawDiagnostics(display, view);
     } else if (view.page == DisplayPage::WifiSetup) {
         drawWifiSetup(display, view);
+    } else if (view.page == DisplayPage::Enrollment) {
+        drawEnrollment(display, view);
     } else if (!view.scheduleValidated) {
         centered(display, 24, "SCHEDULE UNAVAILABLE");
     } else if (view.page == DisplayPage::Schedule) {

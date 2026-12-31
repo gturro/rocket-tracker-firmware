@@ -173,7 +173,8 @@ void WifiManager::startAttempt(Attempt attempt, uint32_t now) {
 
 void WifiManager::finishAttempt(uint32_t now) {
     if (WiFi.status() == WL_CONNECTED) {
-        if (attempt_ == Attempt::Submitted) {
+        if (attempt_ == Attempt::Submitted || attempt_ == Attempt::Remote) {
+            const bool remote = attempt_ == Attempt::Remote;
             if (!saveCredentials(submittedSsid_, submittedPassword_)) {
                 storageError_ = true;
                 portalResult_ = PortalResult::StorageError;
@@ -181,6 +182,8 @@ void WifiManager::finishAttempt(uint32_t now) {
                 WiFi.disconnect(false, false);
                 attempt_ = Attempt::None;
                 lastSavedRetryAt_ = now;
+                submittedPassword_ = "";
+                if (remote && isConfigured()) startAttempt(Attempt::Saved, now);
                 return;
             }
             storageError_ = false;
@@ -206,6 +209,14 @@ void WifiManager::finishAttempt(uint32_t now) {
         portalResult_ = PortalResult::Failed;
         submittedPassword_ = "";
         lastSavedRetryAt_ = now;
+    } else if (attempt_ == Attempt::Remote) {
+        submittedPassword_ = "";
+        attempt_ = Attempt::None;
+        if (isConfigured()) {
+            logger_.log(Logger::Level::Warning, "Wi-Fi: remote change failed; restoring saved network");
+            startAttempt(Attempt::Saved, now);
+            return;
+        }
     }
     attempt_ = Attempt::None;
     if (!portalActive_) startPortal(now);
@@ -329,6 +340,10 @@ void WifiManager::update() {
         server_.handleClient();
         updateScan();
     }
+    if (remotePending_) {
+        remotePending_ = false;
+        startAttempt(Attempt::Remote, now);
+    }
     if (submittedPending_ && !scanning_) {
         submittedPending_ = false;
         startAttempt(Attempt::Submitted, now);
@@ -364,6 +379,17 @@ bool WifiManager::isConnected() const {
 }
 
 bool WifiManager::isConfigured() const { return savedSsid_.length() != 0; }
+
+bool WifiManager::requestNetworkChange(const String& ssid, const String& password) {
+    if (!begun_ || !isConnected() || portalActive_ || remotePending_ ||
+        submittedPending_ || attempt_ != Attempt::None ||
+        !validCredentials(ssid, password)) return false;
+    submittedSsid_ = ssid;
+    submittedPassword_ = password;
+    remotePending_ = true;
+    logger_.log(Logger::Level::Info, "Wi-Fi: remote network change queued");
+    return true;
+}
 
 String WifiManager::getIpAddress() const {
     return isConnected() ? WiFi.localIP().toString() : String();

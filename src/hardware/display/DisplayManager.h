@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "../../config/DeviceConfig.h"
 #include "TrajectoryGraph.h"
 
 class U8G2;
@@ -9,6 +10,7 @@ class U8G2;
 enum class DisplayPage {
     Diagnostics,
     WifiSetup,
+    Enrollment,
     Schedule,
     Countdown,
     Trajectory
@@ -42,6 +44,9 @@ struct DisplayViewModel {
     DisplayText wifiSetupName;
     DisplayText wifiSetupPassword;
     DisplayText wifiSetupIp;
+    DisplayText enrollmentCode;
+    DisplayText enrollmentSite;
+    DisplayText enrollmentStatus;
     bool scheduleValidated = false;
     DisplayText rocketName;
     DisplayText missionName;
@@ -49,6 +54,9 @@ struct DisplayViewModel {
     DisplayText eventName;
     std::int64_t netUnixSeconds = 0;
     bool timezoneReady = false;
+    std::uint32_t timezoneRevision = 0;
+    bool time24Hour = false;
+    DeviceConfig::DateFormat dateFormat = DeviceConfig::DateFormat::DayMonth;
     bool clockSynchronized = false;
     std::uint64_t secondsRemaining = 0;
 

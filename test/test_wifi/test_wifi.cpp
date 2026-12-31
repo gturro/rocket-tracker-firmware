@@ -214,6 +214,46 @@ int main() {
 
     reset();
     {
+        Preferences::record = saved;
+        WifiManager wifi(logger);
+        wifi.begin();
+        WiFi.currentStatus = WL_CONNECTED;
+        wifi.update();
+        assert(!wifi.requestNetworkChange("new-network", "short"));
+        assert(wifi.requestNetworkChange("new-network", "private-password"));
+        assert(!wifi.requestNetworkChange("other", "private-password"));
+        wifi.update();
+        assert(WiFi.attemptedSsid == "new-network" && Preferences::record == saved);
+        nowMs += 15000;
+        wifi.update();
+        assert(WiFi.attemptedSsid == "private-network" && Preferences::record == saved);
+        WiFi.currentStatus = WL_CONNECTED;
+        wifi.update();
+        assert(wifi.isConnected());
+        assert(wifi.requestNetworkChange("new-network", "private-password"));
+        wifi.update();
+        WiFi.currentStatus = WL_CONNECTED;
+        wifi.update();
+        assert(wifi.isConnected() && Preferences::record != saved);
+    }
+
+    reset();
+    {
+        Preferences::record = saved;
+        WifiManager wifi(logger);
+        wifi.begin();
+        WiFi.currentStatus = WL_CONNECTED;
+        wifi.update();
+        assert(wifi.requestNetworkChange("new-network", "private-password"));
+        wifi.update();
+        Preferences::failWrite = true;
+        WiFi.currentStatus = WL_CONNECTED;
+        wifi.update();
+        assert(Preferences::record == saved && WiFi.attemptedSsid == "private-network");
+    }
+
+    reset();
+    {
         Preferences::record.clear();
         DNSServer::startResult = false;
         WifiManager wifi(logger);
@@ -265,5 +305,19 @@ int main() {
         std::strcpy(view.wifiSetupIp.value, "192.168.4.2");
         assert(display.update(view, 1001) == DisplayUpdateResult::Rendered);
         assert(driver.text.find("192.168.4.2") != std::string::npos);
+        view.page = DisplayPage::Schedule;
+        view.scheduleValidated = true;
+        view.clockSynchronized = true;
+        view.timezoneReady = true;
+        view.netUnixSeconds = 1797336000;
+        view.time24Hour = true;
+        view.dateFormat = DeviceConfig::DateFormat::Iso;
+        assert(display.update(view, 1002) == DisplayUpdateResult::Rendered);
+        assert(driver.text.find("2026-12-15") != std::string::npos);
+        view.dateFormat = DeviceConfig::DateFormat::MonthDay;
+        assert(display.update(view, 1003) == DisplayUpdateResult::Rendered);
+        assert(driver.text.find("12/15") != std::string::npos);
+        ++view.timezoneRevision;
+        assert(display.update(view, 1004) == DisplayUpdateResult::Rendered);
     }
 }

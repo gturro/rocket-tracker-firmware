@@ -10,6 +10,7 @@
 namespace {
 bool busy = false;
 bool queueAccepted = true;
+bool configQueueAccepted = true;
 bool resultAvailable = false;
 ApiClient::Result result{};
 int attempts = 0;
@@ -42,6 +43,7 @@ bool ApiClient::isBusy() const { return busy; }
 
 bool ApiClient::requestDeviceConfig() {
     ++configAttempts;
+    if (!configQueueAccepted) return false;
     busy = true;
     return true;
 }
@@ -139,4 +141,27 @@ int main() {
     assert(attempts == 7);
     rollover.update(api, start + 300000, true);
     assert(attempts == 8);
+
+    busy = false;
+    Heartbeat afterEnrollment(logger, "device-c");
+    afterEnrollment.requestConfigFetch();
+    afterEnrollment.update(api, 0, false);
+    assert(configAttempts == 1 && attempts == 8);
+    busy = true;
+    afterEnrollment.update(api, 1, true);
+    assert(configAttempts == 1 && attempts == 8);
+    busy = false;
+    configQueueAccepted = false;
+    afterEnrollment.update(api, 2, true);
+    assert(configAttempts == 2 && attempts == 8 && !busy);
+    configQueueAccepted = true;
+    afterEnrollment.update(api, 3, true);
+    assert(configAttempts == 3 && attempts == 8 && busy);
+    result = {ApiClient::Operation::DeviceConfig, 200, false, false, 0};
+    resultAvailable = true;
+    assert(api.consumeResult(ApiClient::Operation::DeviceConfig,
+                             [](void*, const ApiClient::Result&, const char*) {},
+                             nullptr));
+    afterEnrollment.update(api, 4, true);
+    assert(configAttempts == 3 && attempts == 9);
 }

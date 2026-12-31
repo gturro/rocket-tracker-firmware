@@ -23,6 +23,7 @@ public:
     WifiState getState() const;
     bool isConnected() const;
     bool isConfigured() const;
+    bool requestNetworkChange(const String& ssid, const String& password);
     String getIpAddress() const;
     bool isProvisioning() const { return portalActive_; }
     const String& portalName() const { return portalName_; }
@@ -31,7 +32,7 @@ public:
     uint32_t retryCount() const { return attempts_ > 1 ? attempts_ - 1 : 0; }
 
 private:
-    enum class Attempt { None, Saved, Submitted };
+    enum class Attempt { None, Saved, Submitted, Remote };
     enum class PortalResult { Waiting, Connecting, Failed, StorageError, Connected };
 
     void loadCredentials();
@@ -68,5 +69,6 @@ private:
     bool portalAttempted_ = false;
     bool scanning_ = false;
     bool submittedPending_ = false;
+    bool remotePending_ = false;
     bool storageError_ = false;
 };
