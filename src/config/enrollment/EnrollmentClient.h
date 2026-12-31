@@ -19,9 +19,13 @@ private:
     bool postJson(const char* path, const char* body,
                   char* response, size_t responseCapacity,
                   int& httpStatus);
+    bool requestChallenge(char* challengeId, size_t challengeCapacity,
+                          char* nonce, size_t nonceCapacity,
+                          char* response, size_t responseCapacity);
     void startEnrollment();
     void pollEnrollment();
     void acknowledgeEnrollment();
+    void acknowledgeRelease();
     void clearExpired();
 
     ConfigManager& config_;

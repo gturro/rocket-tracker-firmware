@@ -5,12 +5,15 @@
 Remove remote NVS/factory reset from server APIs, queued actions and dashboard
 controls. Reject and safely discard any previously queued `resetNvs` action;
 do not reinterpret it as a different operation. Firmware no longer executes
-this action. Advanced connectivity settings such as DNS, static IP and NTP
-configuration are out of scope.
+this action. The separate authenticated device-release protocol removes
+account credentials while preserving Wi-Fi and factory identity; it is not an
+NVS or factory reset. Advanced connectivity settings such as DNS, static IP
+and NTP configuration are out of scope.
 
 The current firmware retrieves an action through its existing authenticated
-device-config fetch after a heartbeat indicates configuration is pending. The
-response must be a JSON object with exactly one action below. Existing
+device-config fetch after enrollment is acknowledged and activation is saved,
+or after a heartbeat indicates configuration is pending. The response must
+be a JSON object with exactly one action below. Existing
 `{"brightness":128}` actions remain supported. These payloads are the
 firmware-side contract; server and dashboard implementation and integration
 tests are still required.
@@ -23,6 +26,7 @@ tests are still required.
 | Date format | `{"dateFormat":"DD/MM"}` | `DD/MM`, `MM/DD`, or `YYYY-MM-DD`. |
 | Night brightness | `{"nightMode":{"enabled":true,"start":"22:00","end":"07:00","brightness":32}}` | Times are local `HH:MM` (00:00-23:59), different start/end; brightness integer 0-255. Start is inclusive, end exclusive; crossing midnight is supported. |
 | Wi-Fi | `{"wifi":{"ssid":"network-name","password":"example-password"}}` | SSID 1-32 bytes, no control bytes; password empty for open network, or 8-63 bytes without controls, or 64 hexadecimal characters. |
+| Device release | `{"releaseCredentials":"12345678-1234-1234-1234-123456789abc"}` | Server-issued lowercase UUID; retained by the server until signed acknowledgment. |
 
 Firmware rejects unknown actions, malformed types, embedded NULs, out-of-range
 values and invalid lengths. It retains the previous settings if persistence
@@ -65,7 +69,10 @@ interrupted changes, or safely retry a Wi-Fi command after an ambiguous
 delivery. Do not present an applied status until a separate, idempotent
 acknowledgment/result protocol and matching firmware support are implemented.
 Design that protocol with per-command identifiers, durable states, bounded
-retries and expiry, including reboot and disconnection handling.
+retries and expiry, including reboot and disconnection handling. The
+post-enrollment fetch is not persisted across a reboot. A fetch that cannot be
+queued remains pending, but a failed HTTP fetch is not automatically retried;
+subsequent delivery depends on the heartbeat.
 
 ## Dashboard
 
@@ -74,4 +81,5 @@ night brightness controls, and a local-time night schedule. Provide a Wi-Fi
 form that warns about temporary disconnection and never redisplays a saved
 password. Validate inputs for immediate feedback, while the server performs
 authoritative validation. Show delivery/application state only when supported
-by the result protocol. Remove reset controls and related confirmation text.
+by the result protocol. Do not expose the old NVS reset action; device release
+must use its separate authorization and acknowledgment protocol.

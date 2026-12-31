@@ -174,7 +174,11 @@ void Application::update() {
     startClockSync(wifiConnected);
     const bool synchronized = clockSynchronized.load();
     updateBrightness(synchronized && timezoneReady_);
+    const bool wasEnrolled = activeCredentials();
     enrollmentClient_.update(wifiConnected, synchronized, nowMs);
+    if (!wasEnrolled && activeCredentials()) {
+        heartbeat_.requestConfigFetch();
+    }
     otaUpdater_.update(nowMs, wifiConnected && synchronized);
 
     if (apiReady_) {
@@ -183,6 +187,11 @@ void Application::update() {
             [](void* context, const ApiClient::Result& result, const char* body) {
                 static_cast<Application*>(context)->handleDeviceConfig(result, body);
             }, this);
+    }
+    if (releaseRestartPending_) {
+        mqttClient_.stop();
+        ESP.restart();
+        return;
     }
     updateServices(nowMs, wifiConnected, synchronized);
     updateCycleState(wifiConnected);
@@ -314,7 +323,13 @@ void Application::updateView(std::uint32_t nowMs, bool wifiConnected, bool synch
     } else if (!activeCredentials()) {
         view_.page = DisplayPage::Enrollment;
         const EnrollmentRecord& enrollment = configManager_.enrollment();
-        if (enrollment.code[0] != '\0') {
+        if (enrollment.state == EnrollmentState::StorageError) {
+            setText(view_.enrollmentCode, "");
+            setText(view_.enrollmentStatus, "STORAGE ERROR");
+        } else if (enrollment.state == EnrollmentState::ReleasePending) {
+            setText(view_.enrollmentCode, "");
+            setText(view_.enrollmentStatus, "RESETTING");
+        } else if (enrollment.code[0] != '\0') {
             setText(view_.enrollmentCode, enrollment.code);
             setText(view_.enrollmentStatus, "ENTER CODE");
         } else if (enrollment.state == EnrollmentState::AwaitingAcknowledgment) {
@@ -394,6 +409,26 @@ void Application::handleDeviceConfig(const ApiClient::Result& result, const char
     JsonObjectConst config = document.as<JsonObjectConst>();
     if (config.isNull() || config.size() != 1) {
         logger_.log(Logger::Level::Warning, "Heartbeat", "Device config action is invalid");
+        return;
+    }
+
+    if (!config["releaseCredentials"].isNull()) {
+        EnrollmentRecord release;
+        release.state = EnrollmentState::ReleasePending;
+        if (!copyJsonString(config["releaseCredentials"], release.enrollmentId,
+                            sizeof(release.enrollmentId)) ||
+            !validReleaseId(release.enrollmentId)) {
+            logger_.log(Logger::Level::Warning, "Heartbeat", "Device release ID is invalid");
+            return;
+        }
+        // Keep the worker's token buffer intact until reboot; NVS contains only the release ID.
+        if (!saveEnrollmentRecord(release)) {
+            diagnostics_.recordError();
+            logger_.log(Logger::Level::Error, "Heartbeat", "Could not persist device release");
+            return;
+        }
+        releaseRestartPending_ = true;
+        logger_.log(Logger::Level::Info, "Heartbeat", "Device release saved; restarting");
         return;
     }
 

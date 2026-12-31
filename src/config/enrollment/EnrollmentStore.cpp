@@ -33,8 +33,19 @@ void decodeString(const uint8_t* input, size_t& offset, char* value, size_t capa
 }
 
 bool encode(const EnrollmentRecord& record, uint8_t* output) {
-    if (record.state == EnrollmentState::None) return false;
     if (record.state != EnrollmentState::Pending &&
+        record.state != EnrollmentState::AwaitingAcknowledgment &&
+        record.state != EnrollmentState::Active &&
+        record.state != EnrollmentState::ReleasePending) return false;
+    if (record.state == EnrollmentState::ReleasePending) {
+        const EnrollmentRecord empty;
+        if (!validReleaseId(record.enrollmentId) ||
+            std::memcmp(record.verifier, empty.verifier, sizeof(record.verifier)) != 0 ||
+            std::memcmp(record.code, empty.code, sizeof(record.code)) != 0 ||
+            record.expiresAt != 0 ||
+            std::memcmp(&record.credentials, &empty.credentials, sizeof(record.credentials)) != 0)
+            return false;
+    } else if (record.state != EnrollmentState::Pending &&
         (!validDeviceId(record.credentials.deviceId) ||
          !validBase64Url(record.credentials.apiToken, 43) ||
          record.credentials.mqttUsername[0] == '\0' ||
@@ -76,7 +87,8 @@ bool decode(const uint8_t* input, EnrollmentRecord& record) {
     const EnrollmentState state = static_cast<EnrollmentState>(input[2]);
     if (state != EnrollmentState::Pending &&
         state != EnrollmentState::AwaitingAcknowledgment &&
-        state != EnrollmentState::Active) return false;
+        state != EnrollmentState::Active &&
+        state != EnrollmentState::ReleasePending) return false;
 
     size_t offset = 3;
     std::memcpy(record.verifier, input + offset, sizeof(record.verifier));
@@ -94,6 +106,10 @@ bool decode(const uint8_t* input, EnrollmentRecord& record) {
     record.state = state;
 
     if (offset != kRecordSize - 1) return false;
+    if (state == EnrollmentState::ReleasePending) {
+        uint8_t canonical[kRecordSize] = {};
+        return encode(record, canonical) && std::memcmp(input, canonical, kRecordSize) == 0;
+    }
     if (record.state == EnrollmentState::Pending) return true;
     return validDeviceId(record.credentials.deviceId) &&
            validBase64Url(record.credentials.apiToken, 43) &&
@@ -126,6 +142,19 @@ bool validDeviceId(const char* value) {
     return validFixedString(value, 96);
 }
 
+bool validReleaseId(const char* value) {
+    if (value == nullptr || strnlen(value, 37) != 36) return false;
+    for (size_t i = 0; i < 36; ++i) {
+        const char c = value[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (c != '-') return false;
+        } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool validMqttTopic(const char* topic) {
     if (!validFixedString(topic, 128)) return false;
     for (const char* p = topic; *p != '\0'; ++p) {
@@ -137,16 +166,28 @@ bool validMqttTopic(const char* topic) {
 bool loadEnrollmentRecord(EnrollmentRecord& record) {
     record = EnrollmentRecord{};
     Preferences preferences;
-    if (!preferences.begin(kNamespace, false) ||
-        !preferences.isKey(kRecordKey) ||
-        preferences.getBytesLength(kRecordKey) != kRecordSize) {
+    if (!preferences.begin(kNamespace, false)) {
+        record.state = EnrollmentState::StorageError;
+        return false;
+    }
+    if (!preferences.isKey(kRecordKey)) {
         preferences.end();
+        return false;
+    }
+    if (preferences.getBytesLength(kRecordKey) != kRecordSize) {
+        preferences.end();
+        record.state = EnrollmentState::StorageError;
         return false;
     }
     uint8_t data[kRecordSize] = {};
     const bool read = preferences.getBytes(kRecordKey, data, sizeof(data)) == sizeof(data);
     preferences.end();
-    return read && decode(data, record);
+    if (!read || !decode(data, record)) {
+        record = EnrollmentRecord{};
+        record.state = EnrollmentState::StorageError;
+        return false;
+    }
+    return true;
 }
 
 bool saveEnrollmentRecord(const EnrollmentRecord& record) {

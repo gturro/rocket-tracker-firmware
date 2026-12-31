@@ -15,7 +15,9 @@ enum class EnrollmentState : uint8_t {
     None = 0,
     Pending = 1,
     AwaitingAcknowledgment = 2,
-    Active = 3
+    Active = 3,
+    ReleasePending = 4,
+    StorageError = 255
 };
 
 struct EnrollmentRecord {
@@ -30,6 +32,7 @@ struct EnrollmentRecord {
 bool validBase64Url(const char* value, size_t exactLength);
 bool validDeviceId(const char* value);
 bool validMqttTopic(const char* topic);
+bool validReleaseId(const char* value);
 bool loadEnrollmentRecord(EnrollmentRecord& record);
 bool saveEnrollmentRecord(const EnrollmentRecord& record);
 bool clearEnrollmentRecord();

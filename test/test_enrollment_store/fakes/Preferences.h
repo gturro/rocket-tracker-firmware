@@ -8,7 +8,9 @@
 class Preferences {
 public:
     inline static std::vector<std::uint8_t> record;
-    bool begin(const char*, bool) { return true; }
+    inline static bool failWrite = false;
+    inline static bool failOpen = false;
+    bool begin(const char*, bool) { return !failOpen; }
     void end() {}
     bool isKey(const char*) const { return !record.empty(); }
     std::size_t getBytesLength(const char*) const { return record.size(); }
@@ -18,6 +20,7 @@ public:
         return length;
     }
     std::size_t putBytes(const char*, const void* data, std::size_t length) {
+        if (failWrite) return 0;
         const auto* bytes = static_cast<const std::uint8_t*>(data);
         record.assign(bytes, bytes + length);
         return length;

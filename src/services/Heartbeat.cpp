@@ -49,14 +49,17 @@ void Heartbeat::update(ApiClient& apiClient, std::uint32_t nowMs, bool wifiConne
             }
         }, &resultContext);
 
-    if (configFetchPending_ && wifiConnected && !apiClient.isBusy()) {
-        if (apiClient.requestDeviceConfig()) {
-            configFetchPending_ = false;
-            logger_.log(Logger::Level::Info, "Heartbeat", "Fetching device config");
-        } else {
-            logger_.log(Logger::Level::Warning, "Heartbeat",
-                        "Device config request could not be queued");
+    if (configFetchPending_) {
+        if (wifiConnected && !apiClient.isBusy()) {
+            if (apiClient.requestDeviceConfig()) {
+                configFetchPending_ = false;
+                logger_.log(Logger::Level::Info, "Heartbeat", "Fetching device config");
+            } else {
+                logger_.log(Logger::Level::Warning, "Heartbeat",
+                            "Device config request could not be queued");
+            }
         }
+        return;
     }
 
     if (!checkedConfig_) {

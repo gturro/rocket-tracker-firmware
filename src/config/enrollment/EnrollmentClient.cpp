@@ -62,6 +62,9 @@ void EnrollmentClient::begin(WiFiClientSecure& networkClient) {
     if (began_) return;
     began_ = true;
     networkClient_ = &networkClient;
+    if (config_.enrollment().state == EnrollmentState::StorageError) {
+        logger_.log(Logger::Level::Error, "Enrollment: credential storage invalid or unavailable");
+    }
     if (!identity_.load()) {
         logger_.log(Logger::Level::Error, "Enrollment: factory identity unavailable");
     } else {
@@ -98,6 +101,11 @@ bool EnrollmentClient::postJson(const char* path, const char* body,
     http.addHeader("Content-Type", "application/json");
     http.addHeader("Cache-Control", "no-store");
     httpStatus = http.POST(body);
+    if (httpStatus == 204) {
+        if (responseCapacity > 0) response[0] = '\0';
+        http.end();
+        return true;
+    }
     if (httpStatus >= 200 && httpStatus < 300) {
         const int size = http.getSize();
         if (size < 0 || size > static_cast<int>(responseCapacity - 1) ||
@@ -113,6 +121,46 @@ bool EnrollmentClient::postJson(const char* path, const char* body,
     }
     http.end();
     return false;
+}
+
+bool EnrollmentClient::requestChallenge(char* challengeId, size_t challengeCapacity,
+                                        char* nonce, size_t nonceCapacity,
+                                        char* response, size_t responseCapacity) {
+    JsonDocument request;
+    request["factory_id"] = identity_.factoryId();
+    char body[384] = {};
+    if (measureJson(request) >= sizeof(body) ||
+        serializeJson(request, body, sizeof(body)) == 0) {
+        logger_.log(Logger::Level::Error, "Enrollment: could not encode challenge request");
+        return false;
+    }
+    int status = 0;
+    if (!postJson("/challenge", body, response, responseCapacity, status)) {
+        logger_.logf(Logger::Level::Warning, "Enrollment",
+                     "Challenge request failed (HTTP %d)", status);
+        return false;
+    }
+    JsonDocument document;
+    if (deserializeJson(document, response) ||
+        !document["challenge_id"].is<const char*>() ||
+        !document["nonce"].is<const char*>() ||
+        strcmp(document["protocol"] | "", "2") != 0) {
+        logger_.log(Logger::Level::Warning, "Enrollment: invalid challenge response");
+        return false;
+    }
+    const JsonString id = document["challenge_id"].as<JsonString>();
+    const JsonString challengeNonce = document["nonce"].as<JsonString>();
+    if (id.size() == 0 || id.size() >= challengeCapacity ||
+        strlen(id.c_str()) != id.size() ||
+        challengeNonce.size() >= nonceCapacity ||
+        strlen(challengeNonce.c_str()) != challengeNonce.size() ||
+        !validBase64Url(challengeNonce.c_str(), 43)) {
+        logger_.log(Logger::Level::Warning, "Enrollment: invalid challenge values");
+        return false;
+    }
+    memcpy(challengeId, id.c_str(), id.size() + 1);
+    memcpy(nonce, challengeNonce.c_str(), challengeNonce.size() + 1);
+    return true;
 }
 
 void EnrollmentClient::clearExpired() {
@@ -150,38 +198,12 @@ void EnrollmentClient::startEnrollment() {
     if (base64UrlEncode(record.verifier, sizeof(record.verifier),
                         verifier, sizeof(verifier)) != 43) return;
 
-    JsonDocument challengeRequest;
-    challengeRequest["factory_id"] = identity_.factoryId();
-    char challengeBody[384] = {};
-    if (measureJson(challengeRequest) >= sizeof(challengeBody) ||
-        serializeJson(challengeRequest, challengeBody, sizeof(challengeBody)) == 0) {
-        logger_.log(Logger::Level::Error, "Enrollment: could not encode challenge request");
-        return;
-    }
+    char challengeId[129] = {};
+    char nonce[44] = {};
     char response[kMaxResponseBytes] = {};
+    if (!requestChallenge(challengeId, sizeof(challengeId), nonce, sizeof(nonce),
+                          response, sizeof(response))) return;
     int status = 0;
-    if (!postJson("/challenge", challengeBody, response, sizeof(response), status)) {
-        logger_.logf(Logger::Level::Warning, "Enrollment",
-                     "Challenge request failed (HTTP %d)", status);
-        nextAttemptMs_ = millis() + 5000;
-        return;
-    }
-
-    JsonDocument document;
-    if (deserializeJson(document, response) ||
-        !document["challenge_id"].is<const char*>() ||
-        !document["nonce"].is<const char*>() ||
-        strcmp(document["protocol"] | "", "2") != 0) {
-        logger_.log(Logger::Level::Warning, "Enrollment: invalid challenge response");
-        return;
-    }
-    const char* challengeId = document["challenge_id"];
-    const char* nonce = document["nonce"];
-    if (challengeId[0] == '\0' || strnlen(challengeId, 129) >= 129 ||
-        !validBase64Url(nonce, 43)) {
-        logger_.log(Logger::Level::Warning, "Enrollment: invalid challenge values");
-        return;
-    }
     char canonical[512] = {};
     const int canonicalLength = snprintf(canonical, sizeof(canonical),
              "enrollment-v2\n%s\n%s\n%s\nenroll\n2\n%s",
@@ -257,6 +279,55 @@ void EnrollmentClient::startEnrollment() {
     if (pollIntervalMs_ < 5000) pollIntervalMs_ = 5000;
     if (pollIntervalMs_ > 60000) pollIntervalMs_ = 60000;
     nextAttemptMs_ = millis() + pollIntervalMs_;
+}
+
+void EnrollmentClient::acknowledgeRelease() {
+    nextAttemptMs_ = millis() + 5000;
+    if (!identity_.isAvailable()) return;
+    const EnrollmentRecord& record = config_.enrollment();
+    char challengeId[129] = {};
+    char nonce[44] = {};
+    char response[kMaxResponseBytes] = {};
+    if (!requestChallenge(challengeId, sizeof(challengeId), nonce, sizeof(nonce),
+                          response, sizeof(response))) return;
+
+    char canonical[512] = {};
+    const int length = snprintf(canonical, sizeof(canonical), "release-v1\n%s\n%s\n%s\n%s",
+                                identity_.factoryId(), record.enrollmentId, challengeId, nonce);
+    if (length < 0 || length >= static_cast<int>(sizeof(canonical))) {
+        logger_.log(Logger::Level::Error, "Enrollment: release proof is too long");
+        return;
+    }
+    char proof[128] = {};
+    if (!identity_.sign(reinterpret_cast<const uint8_t*>(canonical),
+                        static_cast<size_t>(length), proof, sizeof(proof))) {
+        logger_.log(Logger::Level::Error, "Enrollment: release proof unavailable");
+        return;
+    }
+    JsonDocument request;
+    request["factory_id"] = identity_.factoryId();
+    request["release_id"] = record.enrollmentId;
+    request["challenge_id"] = challengeId;
+    request["nonce"] = nonce;
+    request["signature"] = proof;
+    char body[1100] = {};
+    if (measureJson(request) >= sizeof(body) ||
+        serializeJson(request, body, sizeof(body)) == 0) {
+        logger_.log(Logger::Level::Error, "Enrollment: could not encode release acknowledgment");
+        return;
+    }
+    int status = 0;
+    if (!postJson("/release/ack", body, response, sizeof(response), status) || status != 204) {
+        logger_.logf(Logger::Level::Warning, "Enrollment",
+                     "Release acknowledgment failed (HTTP %d)", status);
+        return;
+    }
+    if (!config_.clearEnrollment()) {
+        logger_.log(Logger::Level::Error, "Enrollment: could not clear completed release");
+        return;
+    }
+    logger_.log(Logger::Level::Info, "Enrollment: release acknowledged");
+    nextAttemptMs_ = millis() + 1000;
 }
 
 void EnrollmentClient::pollEnrollment() {
@@ -414,10 +485,16 @@ void EnrollmentClient::acknowledgeEnrollment() {
 void EnrollmentClient::update(bool wifiConnected, bool clockSynchronized, uint32_t nowMs) {
     if (!began_ || !wifiConnected || !clockSynchronized ||
         !CA_CERT[0]) return;
-    if (config_.enrollment().state == EnrollmentState::Active) return;
+    if (config_.enrollment().state == EnrollmentState::Active ||
+        config_.enrollment().state == EnrollmentState::StorageError) return;
     clearExpired();
 
     EnrollmentRecord record = config_.enrollment();
+    if (record.state == EnrollmentState::ReleasePending) {
+        if (nextAttemptMs_ != 0 && static_cast<int32_t>(nowMs - nextAttemptMs_) < 0) return;
+        acknowledgeRelease();
+        return;
+    }
     if (record.state == EnrollmentState::AwaitingAcknowledgment) {
         if (nextAttemptMs_ != 0 && static_cast<int32_t>(nowMs - nextAttemptMs_) < 0) return;
         acknowledgeEnrollment();

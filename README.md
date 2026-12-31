@@ -21,8 +21,8 @@ can access the portal while it is active.
 Remote configuration supports display timezone, time/date formats, brightness,
 scheduled night brightness and Wi-Fi network changes. A new Wi-Fi network is
 saved only after a successful connection; on failure the previous network is
-retried, followed by the setup portal if it cannot reconnect. Remote reset is
-not supported. See [remote configuration requirements](remote-configuration-requirements.md)
+retried, followed by the setup portal if it cannot reconnect. See
+[remote configuration requirements](remote-configuration-requirements.md)
 for the server and dashboard contract and current limitations.
 
 ## Device enrollment
@@ -50,3 +50,18 @@ enrollment. Pending, credential-delivery, and acknowledged active states are
 stored in one versioned NVS record. The API, MQTT, and OTA services remain
 disabled until the server-confirmed active state is durable. Enrollment is not
 yet validated end to end; see [firmware enrollment plan](firmware-enrollment-plan.md).
+
+## Remote device release
+
+An owner can request release of their device, and an administrator can request
+release of any eligible device. The backend must enable
+`DEVICE_RELEASE_ENABLED` and enrollment. On the next heartbeat, the device
+stores the release ID in place of its API and MQTT credentials and restarts.
+It preserves Wi-Fi, display settings, and factory identity; this is not a full
+factory reset. It then proves its factory identity to acknowledge the release.
+The release remains pending across restarts and network or broker failures;
+after acknowledgment, the device starts a new enrollment with a new verifier.
+Until acknowledgment succeeds, authenticated services remain disabled.
+Replacing the NVS record removes the credentials logically, but does not
+guarantee physical erasure of older flash pages; provision and protect storage
+according to the device's security requirements.

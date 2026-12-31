@@ -42,8 +42,38 @@ int main() {
     assert(loadEnrollmentRecord(pending));
     assert(pending.state == EnrollmentState::Active);
 
+    EnrollmentRecord release;
+    release.state = EnrollmentState::ReleasePending;
+    std::strcpy(release.enrollmentId, "12345678-1234-1234-1234-123456789abc");
+    Preferences::failWrite = true;
+    assert(!saveEnrollmentRecord(release));
+    Preferences::failWrite = false;
+    assert(loadEnrollmentRecord(loaded));
+    assert(loaded.state == EnrollmentState::Active);
+    assert(std::strcmp(loaded.credentials.apiToken, pending.credentials.apiToken) == 0);
+
+    assert(saveEnrollmentRecord(release));
+    assert(loadEnrollmentRecord(loaded));
+    assert(loaded.state == EnrollmentState::ReleasePending);
+    assert(std::strcmp(loaded.enrollmentId, release.enrollmentId) == 0);
+    assert(loaded.credentials.apiToken[0] == '\0');
+    assert(loaded.credentials.mqttPassword[0] == '\0');
+    for (const auto byte : loaded.verifier) assert(byte == 0);
+    assert(!validReleaseId("12345678-1234-1234-1234-123456789ab"));
+    assert(!validReleaseId("12345678-1234-1234-1234-123456789abG"));
+    loaded.credentials.apiToken[0] = 'x';
+    assert(!saveEnrollmentRecord(loaded));
+    assert(loadEnrollmentRecord(loaded));
+    assert(loaded.credentials.apiToken[0] == '\0');
+
     Preferences::record[5] ^= 1;
     assert(!loadEnrollmentRecord(loaded));
+    assert(loaded.state == EnrollmentState::StorageError);
     assert(clearEnrollmentRecord());
     assert(!loadEnrollmentRecord(loaded));
+    assert(loaded.state == EnrollmentState::None);
+    Preferences::failOpen = true;
+    assert(!loadEnrollmentRecord(loaded));
+    assert(loaded.state == EnrollmentState::StorageError);
+    Preferences::failOpen = false;
 }

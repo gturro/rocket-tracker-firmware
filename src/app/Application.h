@@ -68,6 +68,7 @@ private:
     bool mqttReady_ = false;
     bool apiReady_ = false;
     bool cycleBlocked_ = false;
+    bool releaseRestartPending_ = false;
     int displayedHttpStatus_ = 0;
     int displayedBrightness_ = -1;
 };
