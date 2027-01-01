@@ -13,7 +13,7 @@ void WeatherMode::update(std::uint64_t) {
         return;
     }
     std::snprintf(temperature_, sizeof(temperature_), "%d C", data_.temperature);
-    std::snprintf(range_, sizeof(range_), "HIGH %d  LOW %d", data_.high, data_.low);
+    std::snprintf(range_, sizeof(range_), "Hi:%d  Lo:%d", data_.high, data_.low);
 }
 
 void WeatherMode::render(display::ui::UI& ui) {
