@@ -1,6 +1,6 @@
 ---
 name: feature-branch-workflow
-description: Use when starting an independent feature in this repository. Start from the latest origin/main, keep the work on one feature branch, validate it, push it, and open a pull request to main.
+description: Use when starting an independent feature in this repository. Start from the latest origin/main, keep the work on one feature branch, validate it, and push it. Open a pull request to main only after explicit user confirmation.
 ---
 
 # Independent feature branch workflow
@@ -34,7 +34,7 @@ After the feature is implemented and relevant checks pass:
 
 1. Review `git status` and the complete diff; confirm only intended files are included.
 2. Commit the feature changes and push the feature branch to `origin`.
-3. Open a pull request with base `main` and the feature branch as its head. Summarize the change and test results.
+3. Do not open a pull request until the user explicitly confirms they want one. Once confirmed, open it with base `main` and the feature branch as its head, and summarize the change and test results.
 4. Do not merge the pull request unless the user explicitly asks.
 
 If checks fail, the diff contains unrelated work or secrets, or publishing is unavailable, stop and report the blocker instead of presenting the branch or pull request as ready.
