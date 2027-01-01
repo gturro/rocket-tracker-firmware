@@ -3,4 +3,5 @@
 scripts/
 secrets/
 release/
+simulator/dist/
 .DS_Store
